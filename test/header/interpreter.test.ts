@@ -31,6 +31,26 @@ describe('Header Interpreter', () => {
     assert.deepEqual(result, { cache: 7 * 1000, stale: undefined });
   });
 
+  for (const [age, remaining] of [
+    ['3', 7],
+    ['3, 5', 7],
+    ['invalid', 10],
+    ['invalid, 5', 10],
+    ['-3', 10],
+    ['0.5', 10]
+  ] as const) {
+    it(`Expires at the correct time with Age: ${age}`, async (t) => {
+      t.mock.timers.enable({ apis: ['Date'] });
+      const axios = mockAxios({}, { [Header.CacheControl]: 'max-age=10', [Header.Age]: age });
+
+      assert.equal((await axios.get('/')).cached, false);
+      t.mock.timers.tick(remaining * 1000 - 1);
+      assert.equal((await axios.get('/')).cached, true);
+      t.mock.timers.tick(1);
+      assert.equal((await axios.get('/')).cached, false);
+    });
+  }
+
   it('Expires and CacheControl Present', () => {
     const result = defaultHeaderInterpreter(
       {
