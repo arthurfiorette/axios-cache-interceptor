@@ -33,13 +33,13 @@ export const defaultHeaderInterpreter: HeaderInterpreter = (headers, location) =
     }
 
     if (cc.maxAge !== undefined) {
-      const age: unknown = headers[Header.Age];
+      const age = String(headers[Header.Age] ?? '')
+        .split(',', 1)[0]!
+        .trim();
+      const ageSeconds = /^[0-9]+$/.test(age) ? Math.min(Number(age), Number.MAX_SAFE_INTEGER) : 0;
 
       return {
-        cache: age
-          ? // If age is present, we must subtract it from maxAge
-            (cc.maxAge - Number(age)) * 1000
-          : cc.maxAge * 1000,
+        cache: (cc.maxAge - ageSeconds) * 1000,
         // Already out of date, must be requested again
         stale:
           // I couldn't find any documentation about which should be used, as they
