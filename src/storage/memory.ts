@@ -103,7 +103,7 @@ export function buildMemoryStorage(
   // chance of it being a long-running process or at least having a lot of entries. Therefore,
   // "faster" loop is more important than code readability.
   storage.cleanup = () => {
-    for (const [key, value] of sortedEntries()) {
+    for (const [key, value] of storage.data) {
       if (canRemoveStorageEntry(value, maxStaleAge)) {
         storage.data.delete(key);
       }
