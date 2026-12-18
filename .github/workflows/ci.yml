@@ -31,6 +31,10 @@ jobs:
       - name: Build code
         run: pnpm build
 
+      # Fails when a path in package.json is missing from the packed build output
+      - name: Test package
+        run: pnpm test:package
+
       - name: Publish to Codecov
         uses: codecov/codecov-action@v7
         continue-on-error: true
