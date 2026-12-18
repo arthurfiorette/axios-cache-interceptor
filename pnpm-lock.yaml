@@ -208,8 +208,8 @@ importers:
         version: 1.0.3
     devDependencies:
       '@arthurfiorette/biomejs-config':
-        specifier: 2.0.1
-        version: 2.0.1
+        specifier: 3.0.1
+        version: 3.0.1
       '@biomejs/biome':
         specifier: 2.6.10
         version: 2.6.10
@@ -332,8 +332,8 @@ packages:
     resolution: {integrity: sha512-PIOUXlSnrqM0S+WOgDRb4RzotydJH7ZoT6tOyL7tAO7qJOfvX5wsEW8Pe+PMKMwvuI4/gIyK9cg2H7lJXqnc4Q==}
     engines: {node: '>= 14.0.0'}
 
-  '@arthurfiorette/biomejs-config@2.0.1':
-    resolution: {integrity: sha512-XrfWe/xtKjt2cFBjMKQSMDNTzEvS0dHMn1ycjw9xrHh+/UNoK/XuNA/GpIkDU6BZSIHT5SqeMcQ+Y+PLobFi5A==}
+  '@arthurfiorette/biomejs-config@3.0.1':
+    resolution: {integrity: sha512-+FIZJUedsuV7u16BQ9X1B4wxfl0qzLNvd9Yppe+MP8BySXyxMp4wPZ+Y/27bzVi0v32BTlzFVf9JJgBgj9LYiw==}
 
   '@babel/helper-string-parser@7.29.7':
     resolution: {integrity: sha512-Pb5ijPrZ89GDH8223L4UP8i6QApWxs04RbPQJTeWDV0/keR2E36MeKnyr6LYmUUvqRRI+Iv87SuF1W6ErINzYw==}
@@ -2598,7 +2598,7 @@ snapshots:
     dependencies:
       '@algolia/client-common': 5.56.0
 
-  '@arthurfiorette/biomejs-config@2.0.1': {}
+  '@arthurfiorette/biomejs-config@3.0.1': {}
 
   '@babel/helper-string-parser@7.29.7': {}
 

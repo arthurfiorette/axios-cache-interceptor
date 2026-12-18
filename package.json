@@ -71,7 +71,7 @@
     "try": "^1.0.3"
   },
   "devDependencies": {
-    "@arthurfiorette/biomejs-config": "2.0.1",
+    "@arthurfiorette/biomejs-config": "3.0.1",
     "@biomejs/biome": "2.6.10",
     "@types/jsdom": "30.0.0",
     "@types/node": "26.6.12",

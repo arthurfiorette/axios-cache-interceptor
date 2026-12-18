@@ -1,3 +1,5 @@
 allowBuilds:
   esbuild: false
   oxc-resolver: false
+minimumReleaseAgeExclude:
+  - '@arthurfiorette/biomejs-config@3.0.1'
