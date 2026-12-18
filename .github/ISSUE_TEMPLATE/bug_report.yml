@@ -58,8 +58,7 @@ body:
     id: logs
     attributes:
       label: Relevant debugging log output
-      description:
-        Please paste relevant log output collected from [debug
+      description: Please paste relevant log output collected from [debug
         mode](https://axios-cache-interceptor.js.org/guide/debugging). This will be
         automatically formatted into code, so no need for backticks.
       render: js

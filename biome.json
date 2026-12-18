@@ -9,6 +9,7 @@
       "!**/coverage/**/*",
       "!**/node_modules/**/*",
       "!**/pnpm-lock.json",
+      "!**/.serena/**/*",
       "!**/docs/.vitepress/cache/**/*"
     ]
   }
