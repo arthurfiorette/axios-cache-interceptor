@@ -19,6 +19,9 @@ function buildConfig(overrides: UserConfig) {
       entry: 'src/index.ts',
       tsconfig: 'tsconfig.build.json',
       clean: true,
+      // package.json exports point at .mjs and .d.mts. Without this, the ESM build is emitted
+      // as .js and .d.ts, because its platform is not node and the package type is module.
+      fixedExtension: true,
       inlineOnly: false, // Suppress bundling warnings for all formats
       format: {
         esm: {
