@@ -663,6 +663,7 @@ pnpm lint-fix       # Auto-fix issues
 pnpm format         # Format code
 pnpm test           # Run tests with coverage
 pnpm test:types     # Type check
+pnpm test:package   # Check package.json paths against the build output (run after build)
 pnpm docs:dev       # Serve docs locally
 pnpm docs:build     # Build static docs
 ```
