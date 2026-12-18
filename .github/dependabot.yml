@@ -1,16 +1,33 @@
 version: 2
+
+# Every ecosystem runs daily and waits a week after a release before proposing it,
+# so a yanked or compromised version is usually gone first. The wait does not apply to
+# security updates. Patch updates share one pull request per ecosystem; minor and major
+# updates get one each, so one that breaks the build doesn't hold back the rest. Packages
+# that must move together share one whatever the update type. Running daily keeps each
+# group to the releases whose wait ended since the last run, as long as it keeps merging.
+# The pull request limit is high enough that it never holds updates back.
 updates:
-  - package-ecosystem: 'npm'
-    directory: './'
+  - package-ecosystem: npm
+    directory: /
     schedule:
-      interval: 'daily'
+      interval: daily
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 100
+    groups:
+      biome:
+        patterns: ['@biomejs/*', '@arthurfiorette/biomejs-config']
+      npm-patch:
+        update-types: [patch]
 
-  - package-ecosystem: 'npm'
-    directory: './docs'
+  - package-ecosystem: github-actions
+    directory: /
     schedule:
-      interval: 'daily'
-
-  - package-ecosystem: 'github-actions'
-    directory: './'
-    schedule:
-      interval: 'daily'
+      interval: daily
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 100
+    groups:
+      github-actions-patch:
+        update-types: [patch]
