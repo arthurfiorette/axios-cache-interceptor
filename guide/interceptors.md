@@ -38,6 +38,15 @@ axios.interceptors.request.use((req) => req);
 axios.interceptors.response.use((res) => res);
 ```
 
+::: warning
+
+Request interceptors that change the URL, params, body or headers must run **before** the cache
+interceptor, so register them after `setupCache()`. The cache does not see changes made later
+and may return a response meant for a different request. This includes interceptors that set
+`Authorization`.
+
+:::
+
 ## Custom order
 
 For full control, disable automatic registration with `register: false` and register the

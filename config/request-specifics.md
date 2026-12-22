@@ -134,6 +134,8 @@ workarounds.
 
 When enabled, the `ttl` is inferred from the response headers, following the MDN docs and
 the HTTP specification. Responses with `Cache-Control: no-cache` or `no-store` are not cached.
+When applying `max-age`, only the first value of an `Age` header is considered. If that value
+is not a non-negative integer, `Age` is ignored.
 
 See the
 [`interpretHeader` implementation](https://github.com/arthurfiorette/axios-cache-interceptor/blob/main/src/header/interpreter.ts)
@@ -472,7 +474,16 @@ await axios.get('/api/users', {
 ```
 
 A response with `Vary: *` is stored as stale right away, so every later request revalidates
-it with the server.
+it with the server. It is never passed to `hydrate` or returned by `staleIfError`.
+
+::: warning
+
+Register request interceptors that set a header listed in `Vary`, such as `Authorization`,
+**after** `setupCache()`, so they
+[run before the cache is checked](../guide/interceptors.md#default-order). Otherwise the cache
+does not see the final value and may return a response meant for a different one.
+
+:::
 
 ## cache.hydrate
 

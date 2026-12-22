@@ -49,8 +49,8 @@ them and both share the same cache entry.
 
 ## Custom generator
 
-By default, the ID generator takes the request's `method`, `baseURL`, `url`, `params` and
-`data` (plus, when [`Vary`](../config/request-specifics.md#cache-vary) requires it, the values
+By default, the ID generator takes the request's `method`, `baseURL`, `url`, `params`, `data`
+and `auth` (plus, when [`Vary`](../config/request-specifics.md#cache-vary) requires it, the values
 of the request headers it lists), and hashes them with [`object-code`](https://www.npmjs.com/package/object-code) into a 32-bit
 number.
 
@@ -73,19 +73,24 @@ Create a generator with `buildKeyGenerator`. The resulting generator still retur
 `config.id` when it is set. If your function returns a string or number, it is used as the
 key directly; any other value is hashed with `object-code`.
 
-The second argument, `meta`, holds the request header values selected by `Vary`. Include it
-in the key, otherwise requests that differ in those headers share the same cache entry.
+The second argument, `meta`, holds the request header values selected by `Vary`. You must
+include it in the key, otherwise requests that differ in those headers replace each other's
+cache entry or receive the wrong response.
 
-This example only uses the `url`, `method`, a `custom` property and the `Vary` values:
+If you use the axios `auth` option, include `auth` too. Axios turns it into a header after the
+cache is checked, so `Vary: Authorization` cannot tell those requests apart.
+
+This example only uses the `url`, `method`, `auth`, a `custom` property and the `Vary` values:
 
 ```ts
 import Axios from 'axios';
 import { setupCache, buildKeyGenerator } from 'axios-cache-interceptor';
 
 const axios = setupCache(Axios, {
-  generateKey: buildKeyGenerator((request, meta /* [!code focus:6] */) => ({
+  generateKey: buildKeyGenerator((request, meta /* [!code focus:7] */) => ({
     method: request.method,
     url: request.url,
+    auth: request.auth,
     custom: logicWith(request.method, request.url),
     vary: meta?.vary
   }))
