@@ -26,8 +26,7 @@ export const defaultHeaderInterpreter: HeaderInterpreter = (headers, location) =
     // s-maxage overrides max-age (and the freshness implied by immutable)
     // for shared caches. A server-side instance is the shared-cache case
     // here, just as it is for `private` above; clients ignore s-maxage.
-    const maxAge =
-      location === 'server' && cc.sMaxAge !== undefined ? cc.sMaxAge : cc.maxAge;
+    const maxAge = location === 'server' && cc.sMaxAge !== undefined ? cc.sMaxAge : cc.maxAge;
 
     if (cc.immutable && !(location === 'server' && cc.sMaxAge !== undefined)) {
       // 1 year is sufficient, as Infinity may cause problems with certain storages.

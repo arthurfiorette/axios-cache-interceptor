@@ -84,10 +84,10 @@ describe('Cache-Control HTTP Header', () => {
   });
 
   it('s-maxage alone sets the server freshness lifetime', () => {
-    assert.deepEqual(
-      defaultHeaderInterpreter({ [Header.CacheControl]: 's-maxage=0' }, 'server'),
-      { cache: 0, stale: undefined }
-    );
+    assert.deepEqual(defaultHeaderInterpreter({ [Header.CacheControl]: 's-maxage=0' }, 'server'), {
+      cache: 0,
+      stale: undefined
+    });
     assert.equal(
       defaultHeaderInterpreter({ [Header.CacheControl]: 's-maxage=0' }, 'client'),
       'not enough headers'
