@@ -70,8 +70,9 @@ Create a generator with `buildKeyGenerator`. The resulting generator still retur
 `config.id` when it is set. If your function returns a string or number, it is used as the
 key directly; any other value is hashed with `object-code`.
 
-The second argument, `meta`, holds the request header values selected by `Vary`. Include it
-in the key, otherwise requests that differ in those headers replace each other's cache entry.
+The second argument, `meta`, holds the request header values selected by `Vary`. You must
+include it in the key, otherwise requests that differ in those headers replace each other's
+cache entry or receive the wrong response.
 
 If you use the axios `auth` option, include `auth` too. Axios turns it into a header after the
 cache is checked, so `Vary: Authorization` cannot tell those requests apart.
