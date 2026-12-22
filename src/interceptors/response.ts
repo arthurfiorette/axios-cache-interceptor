@@ -1,10 +1,10 @@
 import type { AxiosResponseHeaders } from 'axios';
 import { parse } from 'cache-parser';
-import { parse as parseVary } from 'http-vary';
 import type { AxiosCacheInstance, CacheAxiosResponse, CacheRequestConfig } from '../cache/axios.ts';
 import type { CacheProperties } from '../cache/cache.ts';
 import { extractHeaders } from '../header/extract.ts';
 import { Header } from '../header/headers.ts';
+import { canReuse, getVary } from '../header/vary.ts';
 import type { CachedStorageValue } from '../storage/types.ts';
 import { testCachePredicate } from '../util/cache-predicate.ts';
 import { updateCache } from '../util/update-cache.ts';
@@ -206,11 +206,9 @@ export function defaultResponseInterceptor(axios: AxiosCacheInstance): ResponseI
     }
 
     // Either marks the response as stale (Vary *) or sets request Vary headers into metadata
-    if (cacheConfig.vary !== false && response.headers[Header.Vary]) {
-      const vary = Array.isArray(cacheConfig.vary)
-        ? cacheConfig.vary
-        : parseVary(response.headers[Header.Vary]);
+    const vary = getVary(response.headers, cacheConfig);
 
+    if (vary) {
       // For valid values, store the subset of request headers in the cache response
       if (Array.isArray(vary)) {
         data.meta ??= {};
@@ -370,7 +368,7 @@ export function defaultResponseInterceptor(axios: AxiosCacheInstance): ResponseI
       throw error;
     }
 
-    if (cacheConfig.staleIfError) {
+    if (cacheConfig.staleIfError && canReuse(cache.data.headers, cache.data.meta?.vary, config)) {
       const cacheControl = String(response?.headers[Header.CacheControl]);
       const staleHeader = cacheControl && parse(cacheControl).staleIfError;
 
