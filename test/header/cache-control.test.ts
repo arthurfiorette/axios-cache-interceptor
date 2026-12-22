@@ -67,4 +67,44 @@ describe('Cache-Control HTTP Header', () => {
 
     assert.deepEqual(result, { cache: 5 * 1000, stale: 5 * 1000 });
   });
+
+  it('s-maxage overrides max-age on the server and is ignored on the client', () => {
+    const headers = {
+      [Header.CacheControl]: 'max-age=3600, s-maxage=10'
+    };
+
+    assert.deepEqual(defaultHeaderInterpreter(headers, 'server'), {
+      cache: 10 * 1000,
+      stale: undefined
+    });
+    assert.deepEqual(defaultHeaderInterpreter(headers, 'client'), {
+      cache: 3600 * 1000,
+      stale: undefined
+    });
+  });
+
+  it('s-maxage overrides immutable on the server only', () => {
+    const headers = {
+      [Header.CacheControl]: 'immutable, s-maxage=10'
+    };
+
+    assert.deepEqual(defaultHeaderInterpreter(headers, 'server'), {
+      cache: 10 * 1000,
+      stale: undefined
+    });
+    assert.deepEqual(defaultHeaderInterpreter(headers, 'client'), {
+      cache: 1000 * 60 * 60 * 24 * 365
+    });
+  });
+
+  it('s-maxage alone sets the server freshness lifetime', () => {
+    assert.deepEqual(defaultHeaderInterpreter({ [Header.CacheControl]: 's-maxage=0' }, 'server'), {
+      cache: 0,
+      stale: undefined
+    });
+    assert.equal(
+      defaultHeaderInterpreter({ [Header.CacheControl]: 's-maxage=0' }, 'client'),
+      'not enough headers'
+    );
+  });
 });
