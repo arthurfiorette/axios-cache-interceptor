@@ -83,6 +83,20 @@ describe('Cache-Control HTTP Header', () => {
     });
   });
 
+  it('s-maxage overrides immutable on the server only', () => {
+    const headers = {
+      [Header.CacheControl]: 'immutable, s-maxage=10'
+    };
+
+    assert.deepEqual(defaultHeaderInterpreter(headers, 'server'), {
+      cache: 10 * 1000,
+      stale: undefined
+    });
+    assert.deepEqual(defaultHeaderInterpreter(headers, 'client'), {
+      cache: 1000 * 60 * 60 * 24 * 365
+    });
+  });
+
   it('s-maxage alone sets the server freshness lifetime', () => {
     assert.deepEqual(defaultHeaderInterpreter({ [Header.CacheControl]: 's-maxage=0' }, 'server'), {
       cache: 0,
