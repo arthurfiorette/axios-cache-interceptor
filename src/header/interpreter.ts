@@ -23,7 +23,13 @@ export const defaultHeaderInterpreter: HeaderInterpreter = (headers, location) =
       return 'dont cache';
     }
 
-    if (cc.immutable) {
+    // s-maxage overrides max-age (and the freshness implied by immutable)
+    // for shared caches. A server-side instance is the shared-cache case
+    // here, just as it is for `private` above; clients ignore s-maxage.
+    const maxAge =
+      location === 'server' && cc.sMaxAge !== undefined ? cc.sMaxAge : cc.maxAge;
+
+    if (cc.immutable && !(location === 'server' && cc.sMaxAge !== undefined)) {
       // 1 year is sufficient, as Infinity may cause problems with certain storages.
       // It might not be the best way, but a year is better than none. Facebook shows
       // that a browser session stays at the most 1 month.
@@ -32,14 +38,14 @@ export const defaultHeaderInterpreter: HeaderInterpreter = (headers, location) =
       };
     }
 
-    if (cc.maxAge !== undefined) {
+    if (maxAge !== undefined) {
       const age = String(headers[Header.Age] ?? '')
         .split(',', 1)[0]!
         .trim();
       const ageSeconds = /^[0-9]+$/.test(age) ? Math.min(Number(age), Number.MAX_SAFE_INTEGER) : 0;
 
       return {
-        cache: (cc.maxAge - ageSeconds) * 1000,
+        cache: (maxAge - ageSeconds) * 1000,
         // Already out of date, must be requested again
         stale:
           // I couldn't find any documentation about which should be used, as they
