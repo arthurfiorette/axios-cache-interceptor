@@ -501,9 +501,14 @@ await axios.get('/api/users', {
 A response with `Vary: *` is stored as stale right away, so every later request revalidates
 it with the server. It is never passed to `hydrate` or returned by `staleIfError`.
 
-Request interceptors that set a header listed in `Vary` should be registered after
-`setupCache()`, so they [run before the cache is checked](../guide/interceptors.md#default-order).
-Otherwise requests with different values replace each other's cache entry.
+::: warning
+
+Register request interceptors that set a header listed in `Vary`, such as `Authorization`,
+**after** `setupCache()`, so they
+[run before the cache is checked](../guide/interceptors.md#default-order). Otherwise the cache
+does not see the final value and may return a response meant for a different one.
+
+:::
 
 ## cache.hydrate
 
