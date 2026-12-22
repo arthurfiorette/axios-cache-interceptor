@@ -50,7 +50,7 @@ export function buildKeyGenerator<R = unknown, D = unknown>(
  * @deprecated This function will be hidden in future versions. Please tell us why you need it at https://github.com/arthurfiorette/axios-cache-interceptor/issues/1158
  */
 export const defaultKeyGenerator = buildKeyGenerator(
-  ({ baseURL, url, method, params, data }, meta) => {
+  ({ baseURL, url, method, params, data, auth }, meta) => {
     // Remove trailing slashes to avoid generating different keys for the "same" final url.
     if (baseURL !== undefined) {
       baseURL = baseURL.replace(SLASHES_REGEX, '');
@@ -78,6 +78,9 @@ export const defaultKeyGenerator = buildKeyGenerator(
       params,
       method,
       data,
+      // Adapters turn auth into a header after the interceptors, so Vary checks never see it.
+      // Only added when present to keep the keys of already persisted entries.
+      ...(auth && { auth }),
       ...meta
     };
   }

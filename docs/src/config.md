@@ -73,7 +73,7 @@ See the [Storages](./guide/storages.md) page for more information.
 The function that generates the cache key (the request ID) for each request.
 
 The default generator returns the request's `id` when one is set. Otherwise, it hashes the
-request's `method`, `baseURL`, `url`, `params` and `data` into a 32-bit key. When
+request's `method`, `baseURL`, `url`, `params`, `data` and `auth` into a 32-bit key. When
 [`Vary`](./config/request-specifics.md#cache-vary) requires it, the values of the request
 headers it lists are included too.
 

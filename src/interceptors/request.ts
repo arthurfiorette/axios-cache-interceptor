@@ -1,8 +1,8 @@
 import { deferred } from 'fast-defer';
-import { compare as compareVary, parse as parseVary } from 'http-vary';
 import type { AxiosCacheInstance, CacheAxiosResponse } from '../cache/axios.ts';
 import { extractHeaders } from '../header/extract.ts';
 import { Header } from '../header/headers.ts';
+import { canReuse, getVary, matchesVary } from '../header/vary.ts';
 import type { CachedResponse, LoadingStorageValue } from '../storage/types.ts';
 import { regexOrStringMatch } from '../util/cache-predicate.ts';
 import type { RequestInterceptor } from './build.ts';
@@ -135,20 +135,11 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
     // Checks for vary mismatches in cached responses before proceeding
     // If a vary mismatch is detected, it will generate a new key based on the
     // current request headers and re-fetch the cache.
-    if (
-      // Vary enabled
-      config.cache.vary !== false &&
-      // Had vary headers in cached response (cached or stale)
-      cache.data?.meta?.vary &&
-      // Previous response had Vary header to use
-      cache.data.headers[Header.Vary]
-    ) {
-      const vary = Array.isArray(config.cache.vary)
-        ? config.cache.vary
-        : parseVary(cache.data.headers[Header.Vary]);
+    if (cache.data) {
+      const vary = getVary(cache.data.headers, config.cache);
 
       // Compares current request headers with cached vary headers (meta.vary)
-      if (vary && vary !== '*' && !compareVary(vary, cache.data.meta?.vary, config.headers)) {
+      if (Array.isArray(vary) && !matchesVary(vary, cache.data.meta?.vary, config.headers)) {
         // Generate base key without id field (otherwise returns config.id)
         const extractedHeaders = extractHeaders(config.headers, vary);
         const newKey = axios.generateKey({ ...config, id: undefined }, { vary: extractedHeaders });
@@ -160,7 +151,7 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
               id: config.id,
               msg: 'Vary mismatch, switching to vary-aware key',
               data: {
-                cachedHeaders: cache.data.meta.vary,
+                cachedHeaders: cache.data.meta?.vary,
                 currentHeaders: extractedHeaders,
                 vary,
                 newKey
@@ -172,6 +163,25 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
           cache = await axios.storage.get(newKey, config);
         }
       }
+    }
+
+    // The entry may still belong to a different variant, so request again and overwrite it.
+    if (
+      cache.data &&
+      // Checked after the concurrent request completes
+      cache.state !== 'loading' &&
+      // Vary: * is kept because the server can still validate it with a 304
+      (cache.state === 'cached' || getVary(cache.data.headers, config.cache) !== '*') &&
+      !canReuse(cache.data.headers, cache.data.meta?.vary, config)
+    ) {
+      if (__ACI_DEV__) {
+        axios.debug({
+          id: config.id,
+          msg: 'Vary mismatch, ignoring cached entry'
+        });
+      }
+
+      cache = { state: 'empty' };
     }
 
     // Not cached, continue the request, and mark it as fetching
@@ -258,7 +268,11 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
       }
 
       // Hydrates any UI temporarily, if cache is available
-      if (cache.state === 'stale' || (cache.data && cache.state !== 'must-revalidate')) {
+      if (
+        cache.data &&
+        cache.state !== 'must-revalidate' &&
+        canReuse(cache.data.headers, cache.data.meta?.vary, config)
+      ) {
         await config.cache.hydrate?.(cache);
       }
 
@@ -275,7 +289,7 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
       // a pending loading state in the storage but no current promises to resolve
       if (!deferred) {
         // Hydrates any UI temporarily, if cache is available
-        if (cache.data) {
+        if (cache.data && canReuse(cache.data.headers, cache.data.meta?.vary, config)) {
           await config.cache.hydrate?.(cache);
         }
 
@@ -313,35 +327,62 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
 
         // After waiting, check if this request's vary headers match the cached variant
         // If mismatch, don't use the cache - make own request to prevent cache poisoning
-        if (config.cache.vary !== false && state.data.headers[Header.Vary]) {
-          const vary = Array.isArray(config.cache.vary)
-            ? config.cache.vary
-            : parseVary(state.data.headers[Header.Vary]);
-          const cachedVary = state.data.meta?.vary;
+        const vary = getVary(state.data.headers, config.cache);
+        const cachedVary = state.data.meta?.vary;
 
-          // Vary: * cannot be compared, so every waiting caller must make its own request.
-          if (
-            vary === '*' ||
-            (vary && cachedVary && !compareVary(vary, cachedVary, config.headers))
-          ) {
-            if (__ACI_DEV__) {
-              axios.debug({
-                id: config.id,
-                msg: 'Vary mismatch after concurrent request, making own request',
-                data: {
-                  cachedVary,
-                  currentVary: vary === '*' ? '*' : extractHeaders(config.headers, vary)
-                }
-              });
-            }
-
-            // Don't use cached response - rerun interceptor logic but with new key
-            return onFulfilled!(config);
+        // Vary: * cannot be compared, so every waiting caller must make its own request.
+        if (
+          vary === '*' ||
+          (Array.isArray(vary) &&
+            !matchesVary(vary, cachedVary, config.headers) &&
+            // Running again with the same key would find this same entry
+            config.id !==
+              axios.generateKey(
+                { ...config, id: undefined },
+                { vary: extractHeaders(config.headers, vary) }
+              ))
+        ) {
+          if (__ACI_DEV__) {
+            axios.debug({
+              id: config.id,
+              msg: 'Vary mismatch after concurrent request, making own request',
+              data: {
+                cachedVary,
+                currentVary: vary === '*' ? '*' : extractHeaders(config.headers, vary)
+              }
+            });
           }
+
+          // Don't use cached response - rerun interceptor logic but with new key
+          return onFulfilled!(config);
         }
 
         cachedResponse = state.data;
-      } catch (err) {
+      } catch (err: any) {
+        // An error response is also specific to the headers of the request that received it
+        const errorHeaders = err?.response?.headers;
+        const errorVary = errorHeaders && getVary(errorHeaders, config.cache);
+
+        if (
+          errorVary !== undefined &&
+          !canReuse(
+            errorHeaders,
+            Array.isArray(errorVary) && err.config?.headers
+              ? extractHeaders(err.config.headers, errorVary)
+              : undefined,
+            config
+          )
+        ) {
+          if (__ACI_DEV__) {
+            axios.debug({
+              id: config.id,
+              msg: 'Concurrent request failed with a different Vary, making own request'
+            });
+          }
+
+          return config;
+        }
+
         // The deferred was rejected by the first request that encountered an error.
         // All deduplicated requests waiting on this deferred should fail with the same error
         // to maintain consistency and prevent multiple network retries for the same resource.
@@ -357,6 +398,19 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
       }
     } else {
       cachedResponse = cache.data;
+    }
+
+    // Another request may have replaced the entry since the first check. The response of this
+    // one is returned without being cached, as the storage is not in a loading state for it.
+    if (!canReuse(cachedResponse.headers, cachedResponse.meta?.vary, config)) {
+      if (__ACI_DEV__) {
+        axios.debug({
+          id: config.id,
+          msg: 'Vary mismatch with no separate key, making an uncached request'
+        });
+      }
+
+      return config;
     }
 
     // The cached data is already transformed after receiving the response from the server.

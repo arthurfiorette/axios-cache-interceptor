@@ -1,8 +1,35 @@
 import assert from 'node:assert';
 import { describe, it } from 'node:test';
+import { setTimeout } from 'node:timers/promises';
+import Axios, { type AxiosAdapter, AxiosError, type InternalAxiosRequestConfig } from 'axios';
 import { Header } from '../../src/header/headers.ts';
-import { buildMemoryStorage } from '../../src/index.ts';
+import { buildKeyGenerator, buildMemoryStorage, setupCache } from '../../src/index.ts';
 import { mockAxios } from '../mocks/axios.ts';
+
+/** Responds with the authorization header it received */
+function echoAdapter(
+  vary: (config: InternalAxiosRequestConfig) => string,
+  status: (user: unknown) => number = () => 200
+): AxiosAdapter {
+  return async (config) => {
+    await setTimeout(5);
+
+    const user = config.headers.get('authorization');
+    const response = {
+      data: user,
+      status: status(user),
+      statusText: '',
+      headers: { [Header.Vary]: vary(config) },
+      config
+    };
+
+    if (response.status >= 400) {
+      throw new AxiosError('failed', undefined, config, undefined, response);
+    }
+
+    return response;
+  };
+}
 
 describe('Vary Header Support', () => {
   it('caches when vary headers match (sequential)', async () => {
@@ -14,6 +41,32 @@ describe('Vary Header Support', () => {
     assert.equal(resp1.cached, false);
     assert.ok(resp2.cached);
     assert.equal(resp1.data, resp2.data);
+  });
+
+  it('separates config.auth credentials when Vary is Authorization', async () => {
+    let calls = 0;
+    const axios = mockAxios({}, { [Header.Vary]: 'Authorization' }, undefined, () => ++calls);
+
+    const alice = { auth: { username: 'alice', password: 'a' } };
+    const bob = { auth: { username: 'bob', password: 'b' } };
+
+    const first = await Promise.all([
+      axios.get('url', alice),
+      axios.get('url', bob),
+      axios.get('url')
+    ]);
+    const second = [
+      await axios.get('url', alice),
+      await axios.get('url', bob),
+      await axios.get('url')
+    ];
+
+    assert.equal(new Set(first.map((res) => res.data)).size, 3);
+    assert.deepEqual(
+      second.map((res) => res.data),
+      first.map((res) => res.data)
+    );
+    assert.ok(second.every((res) => res.cached));
   });
 
   it('handles Vary: * by storing as stale', async () => {
@@ -152,6 +205,111 @@ describe('Vary Header Support', () => {
 
     // Different auth have different data
     assert.notEqual(respA1.data.call, respB1.data.call);
+  });
+
+  describe('makes a new request on a Vary mismatch', () => {
+    const manyNames = [...Array.from({ length: 16 }, (_, i) => `x-${i}`), 'authorization'].join();
+
+    for (const vary of ['Authorization', '*', manyNames]) {
+      it(`when another interceptor sets the header after the lookup (${vary})`, async () => {
+        const instance = Axios.create({ adapter: echoAdapter(() => vary) });
+        instance.interceptors.request.use((config) => {
+          config.headers.set('authorization', config.params.user);
+          return config;
+        });
+        const axios = setupCache(instance, {
+          // Ignores params, so only the header tells the requests apart
+          generateKey: buildKeyGenerator(({ url }, meta) => ({ url, ...meta }))
+        });
+        const get = async (user: string) => (await axios.get('url', { params: { user } })).data;
+        const users = ['a', 'b', 'c', 'd'];
+
+        assert.deepEqual(await Promise.all(users.map(get)), users);
+        for (const user of users) {
+          assert.equal(await get(user), user);
+        }
+      });
+    }
+
+    it('when variants of the same url have different Vary lists', async () => {
+      const axios = setupCache(
+        Axios.create({
+          adapter: echoAdapter((config) =>
+            config.headers.get('accept-language') === 'en'
+              ? 'Accept-Language'
+              : 'Accept-Language, Authorization'
+          )
+        })
+      );
+      const get = async (authorization: string, language: string) =>
+        (await axios.get('url', { headers: { authorization, 'accept-language': language } })).data;
+
+      await get('seed', 'en');
+      assert.equal(await get('a', 'fr'), 'a');
+      assert.equal(await get('b', 'fr'), 'b');
+    });
+
+    it('when a concurrent request fails', async () => {
+      const axios = setupCache(
+        Axios.create({
+          adapter: echoAdapter(
+            () => 'Authorization',
+            (user) => (user === 'a' ? 403 : 200)
+          )
+        })
+      );
+      const get = (authorization: string) => axios.get('url', { headers: { authorization } });
+      const [a, b] = await Promise.allSettled([get('a'), get('b')]);
+
+      assert.equal(a.status, 'rejected');
+      assert.ok(b.status === 'fulfilled');
+      assert.equal(b.value.data, 'b');
+    });
+
+    it('without using hydrate or staleIfError for Vary: *', async () => {
+      const axios = setupCache(
+        Axios.create({
+          adapter: echoAdapter(
+            () => '*',
+            (user) => (user === 'a' ? 200 : 500)
+          )
+        })
+      );
+      const hydrated: unknown[] = [];
+      const get = (authorization: string) =>
+        axios.get('url', {
+          headers: { authorization },
+          cache: { hydrate: (cache) => void hydrated.push(cache.data?.data) }
+        });
+
+      assert.equal((await get('a')).data, 'a');
+      await assert.rejects(get('b'), (error: AxiosError) => error.response?.data === 'b');
+      assert.deepEqual(hydrated, []);
+    });
+  });
+
+  it('still caches when the adapter fills in a header listed in Vary', async () => {
+    const echo = echoAdapter(() => 'Accept-Encoding');
+    let calls = 0;
+    const axios = setupCache(
+      Axios.create({
+        // Same as the axios http adapter, which changes config.headers in place
+        adapter: (config) => {
+          calls++;
+          config.headers.set('accept-encoding', 'gzip', false);
+          return echo(config);
+        }
+      })
+    );
+
+    await axios.get('url');
+    await axios.get('url');
+    assert.ok((await axios.get('url')).cached);
+
+    const before = calls;
+    const concurrent = await Promise.all([axios.get('url'), axios.get('url')]);
+    assert.ok(concurrent.every((res) => res.cached));
+    assert.equal(calls, before);
   });
 
   it('disables vary checking when vary: false', async () => {

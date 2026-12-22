@@ -411,7 +411,7 @@ await axios.get('/legacy-api', { cache: { interpretHeader: false } });
 
 ## Request ID / cache key
 
-Each request gets an ID derived from `method + baseURL + url + params + data` (plus request headers listed by `Vary`, when needed). You can assign a custom stable ID to make cache management easier:
+Each request gets an ID derived from `method + baseURL + url + params + data + auth` (plus request headers listed by `Vary`, when needed). You can assign a custom stable ID to make cache management easier:
 
 ```ts
 const response = await axios.get('/api/users', { id: 'user-list' });
@@ -421,16 +421,16 @@ response.id; // 'user-list'
 await axios.storage.remove('user-list');
 ```
 
-For persistent caches with many unique keys, use a stronger hash. Keep every field the default uses, including `meta.vary`; otherwise requests that differ only in `Vary` headers (such as `Authorization`) share one entry:
+For persistent caches with many unique keys, use a stronger hash. Keep every field the default uses, including `auth` and `meta.vary`, so requests that differ only in those get separate entries:
 
 ```ts
 import { buildKeyGenerator } from 'axios-cache-interceptor';
 import { createHash } from 'crypto';
 
 setupCache(axios, {
-  generateKey: buildKeyGenerator(({ method, baseURL, url, params, data }, meta) =>
+  generateKey: buildKeyGenerator(({ method, baseURL, url, params, data, auth }, meta) =>
     createHash('sha256')
-      .update(JSON.stringify([method, baseURL, url, params, data, meta?.vary]))
+      .update(JSON.stringify([method, baseURL, url, params, data, auth, meta?.vary]))
       .digest('hex')
   )
 });
