@@ -62,8 +62,9 @@ export function buildMemoryStorage(
 
   const storage = buildStorage({
     set: (key, value) => {
-      // More entries than allowed, evict oldest ones
-      if (maxEntries && storage.data.size >= maxEntries) {
+      // More entries than allowed, evict oldest ones. Updating an existing
+      // key does not grow the storage, so it must not evict another entry.
+      if (maxEntries && !storage.data.has(key) && storage.data.size >= maxEntries) {
         storage.cleanup();
 
         // After cleanup, if still at or over capacity, manually evict entries

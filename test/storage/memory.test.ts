@@ -175,6 +175,36 @@ describe('MemoryStorage', () => {
     assert.ok(storage.data.get('key3'));
   });
 
+  it('does not evict another entry when updating an existing key at maxEntries', async () => {
+    const storage = buildMemoryStorage(false, false, 2);
+
+    await storage.set('key', {
+      state: 'cached',
+      createdAt: Date.now(),
+      ttl: 1000 * 60 * 5,
+      data: { ...EMPTY_RESPONSE, data: 'old' }
+    });
+    await storage.set('key2', {
+      state: 'cached',
+      createdAt: Date.now(),
+      ttl: 1000 * 60 * 5,
+      data: { ...EMPTY_RESPONSE, data: 'data' }
+    });
+
+    // Updating an existing key does not grow the storage, so no entry
+    // should be evicted to make room for it.
+    await storage.set('key2', {
+      state: 'cached',
+      createdAt: Date.now(),
+      ttl: 1000 * 60 * 5,
+      data: { ...EMPTY_RESPONSE, data: 'updated' }
+    });
+
+    assert.equal(storage.data.size, 2);
+    assert.ok(storage.data.get('key'));
+    assert.equal(storage.data.get('key2')?.data?.data, 'updated');
+  });
+
   it('migrates old x-axios-cache headers to meta.revalidation', async () => {
     const storage = buildMemoryStorage();
 
