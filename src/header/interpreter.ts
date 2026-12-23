@@ -43,16 +43,25 @@ export const defaultHeaderInterpreter: HeaderInterpreter = (headers, location) =
         .trim();
       const ageSeconds = /^[0-9]+$/.test(age) ? Math.min(Number(age), Number.MAX_SAFE_INTEGER) : 0;
 
+      // proxy-revalidate has the same meaning as must-revalidate for shared
+      // caches (RFC 9111 Section 5.2.2.8), and s-maxage implies
+      // proxy-revalidate (Section 5.2.2.10), so a server-side instance must
+      // not serve the response stale once it expires. Clients are private
+      // caches and ignore both directives.
+      const sharedMustRevalidate =
+        location === 'server' && (cc.proxyRevalidate || cc.sMaxAge !== undefined);
+
       return {
         cache: (maxAge - ageSeconds) * 1000,
         // Already out of date, must be requested again
-        stale:
-          // I couldn't find any documentation about which should be used, as they
-          // are not meant to overlap each other. But, as we cannot request in the
-          // background, as the stale-while-revalidate says, and we just increase
-          // its staleTtl when it's present, max-stale is being preferred over
-          // stale-while-revalidate.
-          cc.maxStale !== undefined
+        // I couldn't find any documentation about which should be used, as they
+        // are not meant to overlap each other. But, as we cannot request in the
+        // background, as the stale-while-revalidate says, and we just increase
+        // its staleTtl when it's present, max-stale is being preferred over
+        // stale-while-revalidate.
+        stale: sharedMustRevalidate
+          ? undefined
+          : cc.maxStale !== undefined
             ? cc.maxStale * 1000
             : cc.staleWhileRevalidate !== undefined
               ? cc.staleWhileRevalidate * 1000

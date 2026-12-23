@@ -107,4 +107,30 @@ describe('Cache-Control HTTP Header', () => {
       'not enough headers'
     );
   });
+
+  it('proxy-revalidate grants no stale window on the server, but is ignored on the client', () => {
+    const headers = {
+      [Header.CacheControl]: 'max-age=60, proxy-revalidate, stale-while-revalidate=30'
+    };
+
+    assert.deepEqual(defaultHeaderInterpreter(headers, 'server'), {
+      cache: 60 * 1000,
+      stale: undefined
+    });
+    assert.deepEqual(defaultHeaderInterpreter(headers, 'client'), {
+      cache: 60 * 1000,
+      stale: 30 * 1000
+    });
+  });
+
+  it('s-maxage implies proxy-revalidate, so it grants no stale window on the server', () => {
+    const headers = {
+      [Header.CacheControl]: 's-maxage=60, stale-while-revalidate=30'
+    };
+
+    assert.deepEqual(defaultHeaderInterpreter(headers, 'server'), {
+      cache: 60 * 1000,
+      stale: undefined
+    });
+  });
 });
