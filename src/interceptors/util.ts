@@ -125,8 +125,12 @@ export function createCacheResponse<R, D>(
       ...response.headers
     };
 
-    // return the old cache
-    return previousCache;
+    // Store the merged headers too, so headers sent with the 304
+    // (e.g. a refreshed Cache-Control) replace the stored ones
+    return {
+      ...previousCache,
+      headers: response.headers
+    };
   }
 
   // New Response

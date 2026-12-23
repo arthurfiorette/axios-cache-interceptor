@@ -142,6 +142,38 @@ describe('LastModified handling', () => {
     assert.notEqual(secondMyHeader, firstMyHeader);
   });
 
+  it('Headers updated by a 304 are kept in the stored cache', async () => {
+    const axios = mockAxios(
+      {},
+      {
+        'last-modified': 'Wed, 21 Oct 2015 07:28:00 GMT',
+        'cache-control': 'max-age=1'
+      }
+    );
+    const config: CacheRequestConfig = {
+      cache: { interpretHeader: true, modifiedSince: true }
+    };
+
+    const firstResponse = await axios.get('url', config);
+    const firstMyHeader: unknown = firstResponse.headers?.[XMockRandom];
+
+    // Expire the entry so the next request revalidates and gets a 304
+    // carrying a new value for the random header
+    mockDateNow(1000);
+
+    const secondResponse = await axios.get('url', config);
+    const secondMyHeader: unknown = secondResponse.headers?.[XMockRandom];
+
+    assert.notEqual(secondMyHeader, firstMyHeader);
+
+    // This request is served from the refreshed cache without revalidating,
+    // so it must carry the header value sent with the 304, not the original one
+    const thirdResponse = await axios.get('url', config);
+
+    assert.ok(thirdResponse.cached);
+    assert.equal(thirdResponse.headers?.[XMockRandom], secondMyHeader);
+  });
+
   it('No If-Modified-Since header when override is true', async () => {
     const axios = mockAxios(
       {},
