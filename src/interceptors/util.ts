@@ -1,15 +1,18 @@
 import type { Method } from 'axios';
 import type {
+  AxiosCacheInstance,
   CacheAxiosResponse,
   CacheRequestConfig,
   InternalCacheRequestConfig
 } from '../cache/axios.ts';
 import type { CacheProperties } from '../cache/cache.ts';
 import { Header } from '../header/headers.ts';
+import { forbidsStale } from '../header/stale.ts';
 import type {
   CachedResponse,
   MustRevalidateStorageValue,
-  StaleStorageValue
+  StaleStorageValue,
+  StorageValue
 } from '../storage/types.ts';
 
 /**
@@ -37,6 +40,34 @@ export function isMethodIn(
 ): boolean {
   requestMethod = requestMethod.toLowerCase() as Lowercase<Method>;
   return methodList.some((method) => method === requestMethod);
+}
+
+/**
+ * Reads an entry for a request, changing `stale` to `must-revalidate` when its
+ * `Cache-Control` forbids using it after it expires.
+ */
+export async function getCache(
+  axios: AxiosCacheInstance,
+  id: string,
+  config: InternalCacheRequestConfig
+): Promise<StorageValue> {
+  const cache = await axios.storage.get(id, config);
+
+  if (
+    // Entries that have not expired can always be used
+    cache.state === 'stale' &&
+    // The user may have chosen to ignore the server's Cache-Control
+    config.cache &&
+    config.cache.interpretHeader &&
+    // Checked here because storages do not know the instance location, and they only return
+    // must-revalidate on the first read after the entry expires
+    forbidsStale(cache.data.headers, axios.location)
+  ) {
+    // This state still sends the ETag or Last-Modified, but skips hydrate and staleIfError
+    return { ...cache, state: 'must-revalidate' };
+  }
+
+  return cache;
 }
 
 /**
