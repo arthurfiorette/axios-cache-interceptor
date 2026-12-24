@@ -202,7 +202,12 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
         // an `axios.storage.remove(key)` call, while it has a concurrent loading request.
         // Because in this case, the cache will be empty and may still have a pending key
         // in the waiting map.
-        if (cache.state !== 'empty' && cache.state !== 'must-revalidate') {
+        if (
+          cache.state !== 'empty' &&
+          // An async storage may still be saving the loading state of the other request.
+          // Creating another deferred would leave the ones waiting for it pending forever.
+          (cache.state !== 'must-revalidate' || axios.waiting.has(config.id))
+        ) {
           if (__ACI_DEV__) {
             axios.debug({
               id: config.id,
@@ -286,7 +291,8 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
 
     let cachedResponse: CachedResponse;
 
-    if (cache.state === 'loading') {
+    // must-revalidate only gets here when another request is already revalidating the entry
+    if (cache.state === 'loading' || cache.state === 'must-revalidate') {
       const deferred = axios.waiting.get(config.id);
 
       // The deferred may not exist when the process is using a persistent
@@ -296,6 +302,7 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
         // Hydrates any UI temporarily, if cache is available
         if (
           cache.data &&
+          cache.state === 'loading' &&
           cache.previous !== 'must-revalidate' &&
           canReuse(cache.data.headers, cache.data.meta?.vary, config)
         ) {

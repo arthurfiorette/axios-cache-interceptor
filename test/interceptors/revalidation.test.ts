@@ -1,8 +1,10 @@
 import assert from 'node:assert';
 import { describe, it } from 'node:test';
+import { setTimeout } from 'node:timers/promises';
 import Axios, { AxiosError, type AxiosResponse } from 'axios';
 import { setupCache } from '../../src/cache/create.ts';
 import { Header } from '../../src/header/headers.ts';
+import { buildStorage } from '../../src/storage/build.ts';
 import type { StorageValue } from '../../src/storage/types.ts';
 import type { InstanceLocation } from '../../src/util/types.ts';
 import { mockDateNow } from '../utils.ts';
@@ -117,6 +119,63 @@ describe('Revalidation of expired entries', () => {
     assert.equal((await axios.get('url', { cache })).data, 'new');
     assert.deepEqual(hydrated, []);
   });
+
+  for (const cacheControl of ['s-maxage=0', 'max-age=0, must-revalidate']) {
+    it(`concurrent requests share one revalidation with a slow storage: ${cacheControl}`, async () => {
+      const values = new Map<string, StorageValue>();
+      let calls = 0;
+
+      const axios = setupCache(
+        Axios.create({
+          adapter: async (config) => {
+            calls++;
+            await setTimeout(30);
+            return {
+              data: calls,
+              status: 200,
+              statusText: '',
+              headers: { [Header.CacheControl]: cacheControl, [Header.ETag]: '"1"' },
+              config
+            };
+          }
+        }),
+        {
+          storage: buildStorage({
+            find: async (key) => {
+              await setTimeout(1);
+              return values.get(key);
+            },
+            // Slower than reads, so others still find the expired entry
+            set: async (key, value) => {
+              await setTimeout(10);
+              values.set(key, value);
+            },
+            remove: (key) => void values.delete(key)
+          })
+        }
+      );
+      axios.location = 'server';
+
+      await axios.get('url');
+      // Leaves the entry already marked as stale
+      await axios.storage.get((await axios.get('url')).id);
+      calls = 0;
+
+      const requests = [axios.get('url')];
+      for (let i = 0; i < 4; i++) {
+        await setTimeout(4);
+        requests.push(axios.get('url'));
+      }
+
+      const responses = await Promise.all(requests);
+      assert.deepEqual(
+        responses.map((response) => response.data),
+        [1, 1, 1, 1, 1]
+      );
+      assert.equal(calls, 1);
+      assert.equal(axios.waiting.size, 0);
+    });
+  }
 
   it('override still falls back to an entry that has not expired', async () => {
     const axios = replyWith(
