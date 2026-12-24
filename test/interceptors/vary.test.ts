@@ -288,6 +288,82 @@ describe('Vary Header Support', () => {
     });
   });
 
+  describe('Authorization not listed in Vary', () => {
+    for (const { cacheControl, vary, location = 'server', option = true, shared } of [
+      { shared: false },
+      { cacheControl: 'max-age=60', shared: false },
+      { cacheControl: 'max-age=60', vary: 'Accept-Language', shared: false },
+      { cacheControl: 'max-age=60, public', shared: true },
+      { cacheControl: 's-maxage=60', shared: true },
+      { cacheControl: 'max-age=60, must-revalidate', shared: true },
+      { cacheControl: 'max-age=60', location: 'client', shared: true },
+      { cacheControl: 'max-age=60', option: false, shared: true }
+    ] as {
+      cacheControl?: string;
+      vary?: string;
+      location?: 'client' | 'server';
+      option?: boolean;
+      shared: boolean;
+    }[]) {
+      it(`${shared ? 'shares' : 'separates'} credentials: ${JSON.stringify({ cacheControl, vary, location, option })}`, async () => {
+        const axios = setupCache(
+          Axios.create({
+            adapter: async (config) => {
+              await setTimeout(5);
+              return {
+                data: config.headers.get('authorization'),
+                status: 200,
+                statusText: '',
+                headers: {
+                  ...(cacheControl && { [Header.CacheControl]: cacheControl }),
+                  ...(vary && { [Header.Vary]: vary })
+                },
+                config
+              };
+            }
+          }),
+          { vary: option }
+        );
+        axios.location = location;
+
+        const get = (authorization: string) => axios.get('url', { headers: { authorization } });
+        const expected = shared ? ['a', 'a', 'a'] : ['a', 'b', 'c'];
+
+        const concurrent = await Promise.all([get('a'), get('b'), get('c')]);
+        assert.deepEqual(
+          concurrent.map((res) => res.data),
+          expected
+        );
+
+        // The same credentials are still cached
+        const sequential = [await get('a'), await get('b'), await get('c')];
+        assert.deepEqual(
+          sequential.map((res) => [res.cached, res.data]),
+          expected.map((data) => [true, data])
+        );
+      });
+    }
+
+    it('does not share errors of concurrent requests', async () => {
+      const axios = setupCache(
+        Axios.create({
+          adapter: echoAdapter(
+            () => '',
+            (user) => (user === 'a' ? 403 : 200)
+          )
+        })
+      );
+      axios.location = 'server';
+
+      const get = (authorization: string) => axios.get('url', { headers: { authorization } });
+      const [a, b] = await Promise.allSettled([get('a'), get('b')]);
+
+      assert.equal(a.status, 'rejected');
+      assert.ok(b.status === 'fulfilled');
+      assert.equal(b.value.data, 'b');
+    });
+  });
+
   it('still caches when the adapter fills in a header listed in Vary', async () => {
     const echo = echoAdapter(() => 'Accept-Encoding');
     let calls = 0;

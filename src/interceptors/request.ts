@@ -2,7 +2,7 @@ import { deferred } from 'fast-defer';
 import type { AxiosCacheInstance, CacheAxiosResponse } from '../cache/axios.ts';
 import { extractHeaders } from '../header/extract.ts';
 import { Header } from '../header/headers.ts';
-import { canReuse, getVary, matchesVary } from '../header/vary.ts';
+import { canReuse, getBoundAuthorization, getVary, matchesVary } from '../header/vary.ts';
 import type { CachedResponse, LoadingStorageValue } from '../storage/types.ts';
 import { regexOrStringMatch } from '../util/cache-predicate.ts';
 import type { RequestInterceptor } from './build.ts';
@@ -136,7 +136,7 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
     // If a vary mismatch is detected, it will generate a new key based on the
     // current request headers and re-fetch the cache.
     if (cache.data) {
-      const vary = getVary(cache.data.headers, config.cache);
+      const vary = getVary(cache.data.headers, config.cache, cache.data.meta?.vary);
 
       // Compares current request headers with cached vary headers (meta.vary)
       if (Array.isArray(vary) && !matchesVary(vary, cache.data.meta?.vary, config.headers)) {
@@ -171,7 +171,8 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
       // Checked after the concurrent request completes
       cache.state !== 'loading' &&
       // Vary: * is kept because the server can still validate it with a 304
-      (cache.state === 'cached' || getVary(cache.data.headers, config.cache) !== '*') &&
+      (cache.state === 'cached' ||
+        getVary(cache.data.headers, config.cache, cache.data.meta?.vary) !== '*') &&
       !canReuse(cache.data.headers, cache.data.meta?.vary, config)
     ) {
       if (__ACI_DEV__) {
@@ -327,8 +328,8 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
 
         // After waiting, check if this request's vary headers match the cached variant
         // If mismatch, don't use the cache - make own request to prevent cache poisoning
-        const vary = getVary(state.data.headers, config.cache);
         const cachedVary = state.data.meta?.vary;
+        const vary = getVary(state.data.headers, config.cache, cachedVary);
 
         // Vary: * cannot be compared, so every waiting caller must make its own request.
         if (
@@ -361,7 +362,14 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
       } catch (err: any) {
         // An error response is also specific to the headers of the request that received it
         const errorHeaders = err?.response?.headers;
-        const errorVary = errorHeaders && getVary(errorHeaders, config.cache);
+        const errorVary =
+          errorHeaders &&
+          getVary(
+            errorHeaders,
+            config.cache,
+            err.config?.headers &&
+              getBoundAuthorization(errorHeaders, err.config.headers, axios.location)
+          );
 
         if (
           errorVary !== undefined &&

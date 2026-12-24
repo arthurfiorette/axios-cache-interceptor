@@ -4,7 +4,7 @@ import type { AxiosCacheInstance, CacheAxiosResponse, CacheRequestConfig } from 
 import type { CacheProperties } from '../cache/cache.ts';
 import { extractHeaders } from '../header/extract.ts';
 import { Header } from '../header/headers.ts';
-import { canReuse, getVary } from '../header/vary.ts';
+import { canReuse, getBoundAuthorization, getVary } from '../header/vary.ts';
 import type { CachedStorageValue } from '../storage/types.ts';
 import { testCachePredicate } from '../util/cache-predicate.ts';
 import { updateCache } from '../util/update-cache.ts';
@@ -206,7 +206,11 @@ export function defaultResponseInterceptor(axios: AxiosCacheInstance): ResponseI
     }
 
     // Either marks the response as stale (Vary *) or sets request Vary headers into metadata
-    const vary = getVary(response.headers, cacheConfig);
+    const vary = getVary(
+      response.headers,
+      cacheConfig,
+      getBoundAuthorization(response.headers, config.headers, axios.location)
+    );
 
     if (vary) {
       // For valid values, store the subset of request headers in the cache response
