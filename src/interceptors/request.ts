@@ -6,7 +6,8 @@ import { canReuse, getVary, matchesVary } from '../header/vary.ts';
 import type { CachedResponse, LoadingStorageValue } from '../storage/types.ts';
 import { regexOrStringMatch } from '../util/cache-predicate.ts';
 import type { RequestInterceptor } from './build.ts';
-import { createValidateStatus, getCache, isMethodIn, updateStaleRequest } from './util.ts';
+import { getCache, getPreviousState, isMustRevalidate } from './state.ts';
+import { createValidateStatus, isMethodIn, updateStaleRequest } from './util.ts';
 
 /**
  * @deprecated This function will be hidden in future versions. Please tell us why you need it at https://github.com/arthurfiorette/axios-cache-interceptor/issues/1158
@@ -231,17 +232,8 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
         config.id,
         {
           state: 'loading',
-          previous: overrideCache
-            ? // Simply determine if the request is stale or not
-              // based on whether it had previous data
-              !cache.data
-              ? 'empty'
-              : cache.state === 'must-revalidate' ||
-                  (cache.state === 'loading' && cache.previous === 'must-revalidate')
-                ? 'must-revalidate'
-                : 'stale'
-            : // TypeScript doesn't know that cache.state here can only be 'empty' or 'stale'
-              (cache.state as 'stale' | 'must-revalidate'),
+          // TypeScript doesn't know that it matches cache.data
+          previous: getPreviousState(cache) as 'stale' | 'must-revalidate',
 
           data: cache.data as any,
 
@@ -278,9 +270,7 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
       // Hydrates any UI temporarily, if cache is available
       if (
         cache.data &&
-        cache.state !== 'must-revalidate' &&
-        // An override can find the entry while another request is revalidating it
-        (cache.state !== 'loading' || cache.previous !== 'must-revalidate') &&
+        !isMustRevalidate(cache) &&
         canReuse(cache.data.headers, cache.data.meta?.vary, config)
       ) {
         await config.cache.hydrate?.(cache);
@@ -302,8 +292,7 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
         // Hydrates any UI temporarily, if cache is available
         if (
           cache.data &&
-          cache.state === 'loading' &&
-          cache.previous !== 'must-revalidate' &&
+          !isMustRevalidate(cache) &&
           canReuse(cache.data.headers, cache.data.meta?.vary, config)
         ) {
           await config.cache.hydrate?.(cache);
