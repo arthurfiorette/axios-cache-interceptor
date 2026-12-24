@@ -401,6 +401,46 @@ describe('Vary Header Support', () => {
       assert.ok(response.cached);
     });
 
+    /** Answers with the credentials and validates any conditional request */
+    const validatingAdapter: AxiosAdapter = async (config) => ({
+      data: config.headers.get('authorization'),
+      status: config.headers.has(Header.IfNoneMatch) ? 304 : 200,
+      statusText: '',
+      headers: { [Header.CacheControl]: 'max-age=0', [Header.ETag]: '"1"' },
+      config
+    });
+
+    it('does not revalidate with credentials changed by a later interceptor', async () => {
+      const instance = Axios.create({ adapter: validatingAdapter });
+      let user = 'a';
+      instance.interceptors.request.use((config) => {
+        config.headers.set('authorization', user);
+        return config;
+      });
+      const axios = setupCache(instance);
+      axios.location = 'server';
+      const get = () => axios.get('url', { headers: { authorization: 'a' } });
+
+      await get();
+      assert.ok((await get()).cached);
+
+      user = 'b';
+      assert.equal((await get()).data, 'b');
+    });
+
+    it('protects responses stored by requests that disabled the check', async () => {
+      const axios = setupCache(Axios.create({ adapter: validatingAdapter }));
+      axios.location = 'server';
+      const get = (authorization: string | null, vary: boolean) =>
+        axios.get('url', { headers: { authorization }, cache: { vary } });
+
+      await get('a', false);
+      // Validated without credentials, but the body still belongs to a
+      assert.equal((await get(null, false)).data, 'a');
+      assert.equal((await get('b', true)).data, 'b');
+      assert.equal((await get('a', true)).data, 'a');
+    });
+
     it('never stores or logs the credentials', async () => {
       const logs: unknown[] = [];
       const storage = buildMemoryStorage();
@@ -434,6 +474,20 @@ describe('Vary Header Support', () => {
 
       assert.equal((await get()).cached, false);
       assert.equal((await get()).cached, false);
+
+      // Not affected without credentials or when the check is disabled
+      const anonymous = { url: 'anonymous', headers: { authorization: null } };
+      await axios(anonymous);
+      assert.ok((await axios(anonymous)).cached);
+
+      const disabled = {
+        url: 'disabled',
+        headers: { authorization: 'a' },
+        cache: { vary: false }
+      };
+      await axios(disabled);
+      assert.ok((await axios(disabled)).cached);
+      assert.equal((await axios({ ...disabled, cache: {} })).cached, false);
     });
   });
 

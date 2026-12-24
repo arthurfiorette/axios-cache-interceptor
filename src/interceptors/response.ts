@@ -3,10 +3,9 @@ import { parse } from 'cache-parser';
 import type { AxiosCacheInstance, CacheAxiosResponse, CacheRequestConfig } from '../cache/axios.ts';
 import type { CacheProperties } from '../cache/cache.ts';
 import {
-  hashAuthorization,
+  bindAuthorization,
   matchesAuthorization,
-  redactAuthorization,
-  requiresAuthorization
+  redactAuthorization
 } from '../header/authorization.ts';
 import { extractHeaders } from '../header/extract.ts';
 import { Header } from '../header/headers.ts';
@@ -211,13 +210,13 @@ export function defaultResponseInterceptor(axios: AxiosCacheInstance): ResponseI
       }
     }
 
-    const authorization = requiresAuthorization(
+    const authorization = await bindAuthorization(
       response.headers,
       { headers: config.headers, cache: cacheConfig },
-      axios.location
-    )
-      ? await hashAuthorization(config.headers)
-      : null;
+      axios.location,
+      // Only set at this point when a 304 validated the stored response
+      response.cached ? data : undefined
+    );
 
     // The credentials cannot be hashed in this runtime, and storing them is not safe
     if (authorization === undefined) {

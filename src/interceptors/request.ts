@@ -282,6 +282,24 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
       if ((cache.state === 'stale' || cache.state === 'must-revalidate') && !overrideCache) {
         updateStaleRequest(cache, { ...config, cache: config.cache });
 
+        if (cache.data.meta?.authorization) {
+          const authorization = config.headers.get('authorization');
+
+          // Interceptors that run after this one can still change the credentials, and a 304
+          // would return a body that belongs to the previous ones. Axios only calls
+          // transformRequest after all interceptors.
+          config.transformRequest = [config.transformRequest || []]
+            .flat()
+            .concat((data, headers) => {
+              if (headers.get('authorization') !== authorization) {
+                headers.delete(Header.IfNoneMatch);
+                headers.delete(Header.IfModifiedSince);
+              }
+
+              return data;
+            });
+        }
+
         if (__ACI_DEV__) {
           axios.debug({
             id: config.id,

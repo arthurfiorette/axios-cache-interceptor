@@ -13,30 +13,47 @@ function isEnabled(cache: CacheRequestConfig['cache']): boolean {
 }
 
 /**
- * Checks if a response can only be reused by requests with the same `Authorization`. Shared
- * caches cannot reuse these responses unless a directive allows it (RFC 9111 Section 3.5).
- * Binding them to the credentials keeps caching useful for servers that always send the same
- * token.
+ * Returns the hash of the credentials a response is bound to, `null` when any request can reuse
+ * it or `undefined` when it cannot be cached. Shared caches cannot reuse responses to requests
+ * with `Authorization` unless a directive allows it (RFC 9111 Section 3.5). Binding them to the
+ * credentials keeps caching useful for servers that always send the same token.
+ *
+ * @param validated The stored response that a 304 validated, if any.
  */
-export function requiresAuthorization(
+export async function bindAuthorization(
   responseHeaders: CachedResponse['headers'],
   config: { headers: RequestHeaders; cache?: CacheRequestConfig['cache'] },
-  location: InstanceLocation
-): boolean {
-  if (location !== 'server' || !isEnabled(config.cache) || !config.headers.has('authorization')) {
-    return false;
+  location: InstanceLocation,
+  validated?: CachedResponse
+): Promise<string | null | undefined> {
+  const cc = parse(String(responseHeaders[Header.CacheControl] ?? ''));
+
+  if (cc.public || cc.mustRevalidate || cc.sMaxAge !== undefined) {
+    return null;
+  }
+
+  // The body still belongs to the credentials that received it
+  if (validated?.meta?.authorization) {
+    return validated.meta.authorization;
+  }
+
+  // Axios does not send null or false headers
+  if (location !== 'server' || !config.headers.get('authorization')) {
+    return null;
   }
 
   const vary = getVary(responseHeaders, config.cache);
 
   // Already checked with the other Vary headers
   if (Array.isArray(vary) && vary.includes('authorization')) {
-    return false;
+    return null;
   }
 
-  const cc = parse(String(responseHeaders[Header.CacheControl] ?? ''));
+  const hash = await hashAuthorization(config.headers);
 
-  return !cc.public && !cc.mustRevalidate && cc.sMaxAge === undefined;
+  // Requests that disabled the check share the key with the ones that did not, so the entry
+  // must be bound anyway. This value never matches a hash.
+  return hash || (isEnabled(config.cache) ? undefined : 'unavailable');
 }
 
 /**

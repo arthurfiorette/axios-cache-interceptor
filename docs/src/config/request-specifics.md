@@ -504,7 +504,7 @@ it with the server. It is never passed to `hydrate` or returned by `staleIfError
 On [servers](../config.md#location), a response to a request with an `Authorization` header is
 never returned to a request with different credentials, even without `Vary`. If the response is
 the same for everyone, send `Cache-Control: public`, `s-maxage` or `must-revalidate` to share
-it. Setting `cache.vary` to `false` or to a list also disables this.
+it. Setting `cache.vary` to `false` or to a list disables this check for that request.
 
 The entry only stores a SHA-256 hash of the header. This needs the global `crypto.subtle`,
 available by default since Node.js 19. Without it, these responses are not cached. When the
