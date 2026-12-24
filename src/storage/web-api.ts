@@ -45,7 +45,21 @@ export function buildWebStorage(
 
     find: (key) => {
       const json = storage.getItem(prefix + key);
-      return json ? (JSON.parse(json) as StorageValue) : undefined;
+
+      if (!json) {
+        return undefined;
+      }
+
+      const value = parseStorageValue(json);
+
+      if (!value) {
+        // A corrupted or foreign entry under our prefix must not break every
+        // request for this key; drop it and report a cache miss instead.
+        storage.removeItem(prefix + key);
+        return undefined;
+      }
+
+      return value;
     },
 
     remove: (key) => {
@@ -64,9 +78,22 @@ export function buildWebStorage(
         throw result.error;
       }
 
-      const allValues: [string, StorageValue][] = Object.entries(storage as Record<string, string>)
-        .filter(([key]) => key.startsWith(prefix))
-        .map(([key, value]) => [key, JSON.parse(value) as StorageValue]);
+      const allValues: [string, StorageValue][] = [];
+
+      for (const [key, raw] of Object.entries(storage as Record<string, string>)) {
+        if (!key.startsWith(prefix)) {
+          continue;
+        }
+
+        const value = typeof raw === 'string' ? parseStorageValue(raw) : undefined;
+
+        if (value) {
+          allValues.push([key, value]);
+        } else {
+          // Corrupted entries are the first thing worth freeing.
+          storage.removeItem(key);
+        }
+      }
 
       // Remove all expired values
       for (const [key, value] of allValues) {
@@ -127,4 +154,45 @@ function isDomQuotaExceededError(error: unknown): boolean {
     error.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
     error.name === 'QUOTA_EXCEEDED_ERR'
   );
+}
+
+const storageStates = new Set(['cached', 'stale', 'loading', 'empty', 'must-revalidate']);
+
+/**
+ * Parses a stored entry, returning `undefined` for anything that is not a
+ * storage value this library could have written: invalid JSON, JSON written
+ * by other code sharing the prefix, or a truncated entry missing the
+ * response data downstream code dereferences.
+ */
+function parseStorageValue(json: string): StorageValue | undefined {
+  let value: unknown;
+
+  try {
+    value = JSON.parse(json);
+  } catch {
+    return undefined;
+  }
+
+  if (typeof value !== 'object' || value === null || !('state' in value)) {
+    return undefined;
+  }
+
+  const { state, data } = value as { state: unknown; data?: unknown };
+
+  if (typeof state !== 'string' || !storageStates.has(state)) {
+    return undefined;
+  }
+
+  if (state === 'cached' || state === 'stale' || state === 'must-revalidate') {
+    const headers =
+      typeof data === 'object' && data !== null
+        ? (data as { headers?: unknown }).headers
+        : undefined;
+
+    if (typeof headers !== 'object' || headers === null) {
+      return undefined;
+    }
+  }
+
+  return value as StorageValue;
 }
