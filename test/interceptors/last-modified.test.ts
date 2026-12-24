@@ -206,4 +206,20 @@ describe('LastModified handling', () => {
     assert.equal(response2.status, 200); // Should be 200, not 304
     assert.equal(response2.config.headers?.[Header.IfModifiedSince], undefined);
   });
+
+  it('ModifiedSince Date overrides the stored one', async () => {
+    const axios = mockAxios({ ttl: 0 });
+    const first = new Date(Date.UTC(2014, 1, 1));
+    const second = new Date(Date.UTC(2020, 0, 2));
+
+    // First request stores the first date
+    await axios.get('url', { id: 'same request', cache: { modifiedSince: first } });
+
+    // A later request with another static date must send that value instead
+    const response = await axios.get('url', {
+      id: 'same request',
+      cache: { modifiedSince: second }
+    });
+    assert.equal(response.config.headers?.[Header.IfModifiedSince], second.toUTCString());
+  });
 });

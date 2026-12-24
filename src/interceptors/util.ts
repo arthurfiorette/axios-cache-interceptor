@@ -63,15 +63,15 @@ export function updateStaleRequest<D>(
   if (etag) {
     let etagValue: string | undefined;
 
-    if (revalidation?.etag) {
+    if (etag !== true) {
+      // A static value from the current config wins over the stored one
+      etagValue = etag;
+    } else if (revalidation?.etag) {
       // Prefer meta value (new format)
       etagValue = revalidation.etag;
-    } else if (etag === true) {
+    } else {
       // Fallback to response ETag header (backward compatibility)
       etagValue = cache.data?.headers[Header.ETag];
-    } else {
-      // Custom value from config
-      etagValue = etag;
     }
 
     if (etagValue) {
@@ -83,19 +83,19 @@ export function updateStaleRequest<D>(
   if (modifiedSince) {
     let lastModifiedValue: string;
 
-    if (revalidation?.lastModified) {
+    if (modifiedSince !== true) {
+      // A static Date from the current config wins over the stored one
+      lastModifiedValue = modifiedSince.toUTCString();
+    } else if (revalidation?.lastModified) {
       // Prefer meta value (new format)
       lastModifiedValue =
         revalidation.lastModified === true
           ? new Date(cache.createdAt).toUTCString()
           : revalidation.lastModified;
-    } else if (modifiedSince === true) {
+    } else {
       // Fallback to response Last-Modified header (backward compatibility)
       lastModifiedValue =
         cache.data.headers[Header.LastModified] || new Date(cache.createdAt).toUTCString();
-    } else {
-      // Custom Date from config
-      lastModifiedValue = modifiedSince.toUTCString();
     }
 
     config.headers.set(Header.IfModifiedSince, lastModifiedValue);
