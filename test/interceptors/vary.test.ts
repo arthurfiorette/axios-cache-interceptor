@@ -384,6 +384,23 @@ describe('Vary Header Support', () => {
       assert.equal((await get('b')).data, 'b');
     });
 
+    it('shares the response after a 304 makes it public', async () => {
+      const headers = { [Header.CacheControl]: 'max-age=0', [Header.ETag]: '"1"' };
+      const axios = mockAxios({}, headers);
+      axios.location = 'server';
+      const get = (authorization: string) => axios.get('url', { headers: { authorization } });
+
+      await get('a');
+      assert.equal((await get('b')).cached, false);
+
+      headers[Header.CacheControl] = 'public, max-age=60';
+      const { id } = await get('a');
+      const response = await get('b');
+
+      assert.equal(response.id, id);
+      assert.ok(response.cached);
+    });
+
     it('never stores or logs the credentials', async () => {
       const logs: unknown[] = [];
       const storage = buildMemoryStorage();
