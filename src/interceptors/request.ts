@@ -27,12 +27,16 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
   ): Promise<StorageValue> => {
     const cache = await axios.storage.get(id, config);
 
-    return cache.state === 'stale' &&
+    if (
+      cache.state === 'stale' &&
       config.cache &&
       config.cache.interpretHeader &&
       forbidsStale(cache.data.headers, axios.location)
-      ? { ...cache, state: 'must-revalidate' }
-      : cache;
+    ) {
+      return { ...cache, state: 'must-revalidate' };
+    }
+
+    return cache;
   };
 
   const onFulfilled: RequestInterceptor['onFulfilled'] = async (config) => {
