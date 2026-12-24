@@ -109,4 +109,15 @@ describe('ETag handling', () => {
     assert.equal(response2.status, 200); // Should be 200, not 304
     assert.equal(response2.config.headers?.[Header.IfNoneMatch], undefined);
   });
+
+  it('Custom Etag overrides the stored one', async () => {
+    const axios = mockAxios({ ttl: 0 }, { etag: 'server-etag' });
+
+    // First request stores the server ETag
+    await axios.get('http://test.com', { cache: { etag: true } });
+
+    // A later request with a static ETag must send that value instead
+    const response = await axios.get('http://test.com', { cache: { etag: 'custom-etag' } });
+    assert.equal(response.config.headers?.[Header.IfNoneMatch], 'custom-etag');
+  });
 });
