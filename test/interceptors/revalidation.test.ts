@@ -209,6 +209,46 @@ describe('Revalidation of expired entries', () => {
     assert.equal(waiting.data, 'new');
   });
 
+  it('wakes waiting requests when a slow storage removes the entry', async () => {
+    const values = new Map<string, StorageValue>();
+    let calls = 0;
+
+    const axios = setupCache(
+      Axios.create({
+        adapter: async (config) => {
+          const call = ++calls;
+          await setTimeout(10);
+          return {
+            data: call,
+            status: 200,
+            statusText: '',
+            headers: { [Header.CacheControl]: call === 1 ? 'max-age=0' : 'no-store', etag: '"1"' },
+            config
+          };
+        }
+      }),
+      {
+        storage: buildStorage({
+          find: (key) => values.get(key),
+          set: (key, value) => void values.set(key, value),
+          // The entry is gone before the promise resolves
+          remove: async (key) => {
+            values.delete(key);
+            await setTimeout(20);
+          }
+        })
+      }
+    );
+
+    await axios.get('url');
+    const requests = [axios.get('url'), axios.get('url')];
+    await setTimeout(20);
+    requests.push(axios.get('url'));
+
+    const result = await Promise.race([Promise.all(requests), setTimeout(1000, 'pending')]);
+    assert.notEqual(result, 'pending');
+  });
+
   it('a 304 keeps the stored Cache-Control lifetime and Content-Length', async () => {
     const axios = replyWith(
       'server',

@@ -36,6 +36,16 @@ export function defaultResponseInterceptor(axios: AxiosCacheInstance): ResponseI
     }
   };
 
+  /** Removes an entry and wakes the requests waiting for it, so they make their own request. */
+  const removeEntry = async (id: string, config: CacheRequestConfig) => {
+    // A new request may replace the deferred while an async storage removes the entry
+    const deferred = axios.waiting.get(id);
+    axios.waiting.delete(id);
+
+    await axios.storage.remove(id, config);
+    deferred?.resolve();
+  };
+
   const onFulfilled: ResponseInterceptor['onFulfilled'] = async (response) => {
     // When response.config is not present, the response is indeed an error.
     if (!response?.config) {
@@ -166,10 +176,10 @@ export function defaultResponseInterceptor(axios: AxiosCacheInstance): ResponseI
           createCacheResponse(response, cache.data);
 
           // Otherwise waiting requests would receive the old data
-          await axios.storage.remove(response.id, config);
+          await removeEntry(response.id, config);
+        } else {
+          replyDeferred(response.id, 'resolve');
         }
-
-        replyDeferred(response.id, 'resolve');
 
         if (__ACI_DEV__) {
           axios.debug({
