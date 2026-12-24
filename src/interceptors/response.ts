@@ -2,14 +2,16 @@ import type { AxiosResponseHeaders } from 'axios';
 import { parse } from 'cache-parser';
 import type { AxiosCacheInstance, CacheAxiosResponse, CacheRequestConfig } from '../cache/axios.ts';
 import type { CacheProperties } from '../cache/cache.ts';
+import { bindAuthorization, redactAuthorization } from '../header/authorization.ts';
 import { extractHeaders } from '../header/extract.ts';
 import { Header } from '../header/headers.ts';
-import { canReuse, getVary } from '../header/vary.ts';
+import { getVary } from '../header/vary.ts';
 import type { CachedStorageValue } from '../storage/types.ts';
 import { testCachePredicate } from '../util/cache-predicate.ts';
 import { updateCache } from '../util/update-cache.ts';
 import type { ResponseInterceptor } from './build.ts';
 import { createCacheResponse, isMethodIn } from './util.ts';
+import { canReuseStored, matchesStoredCredentials } from './variant.ts';
 
 /**
  * @deprecated This function will be hidden in future versions. Please tell us why you need it at https://github.com/arthurfiorette/axios-cache-interceptor/issues/1158
@@ -33,6 +35,19 @@ export function defaultResponseInterceptor(axios: AxiosCacheInstance): ResponseI
           msg: `Found waiting deferred(s) and ${mode} them`
         });
       }
+    }
+  };
+
+  /** Removes an entry and wakes the requests waiting for it, so they make their own request. */
+  const removeEntry = async (id: string, config: CacheRequestConfig) => {
+    const deferred = axios.waiting.get(id);
+
+    await axios.storage.remove(id, config);
+    deferred?.resolve();
+
+    // A new request may have replaced the deferred while an async storage removed the entry
+    if (axios.waiting.get(id) === deferred) {
+      axios.waiting.delete(id);
     }
   };
 
@@ -140,6 +155,24 @@ export function defaultResponseInterceptor(axios: AxiosCacheInstance): ResponseI
       return response;
     }
 
+    // Later interceptors can change the credentials and still send conditional headers. The
+    // stored body belongs to someone else, so the 304 is returned as is.
+    if (
+      response.status === 304 &&
+      cache.data &&
+      !(await matchesStoredCredentials(cache.data, config))
+    ) {
+      if (__ACI_DEV__) {
+        axios.debug({
+          id: response.id,
+          msg: 'Received a 304 for different credentials, ignoring the stored response'
+        });
+      }
+
+      await removeEntry(response.id, config);
+      return response;
+    }
+
     // Prevent remnant headers from the remote server from breaking the implementation
     for (const header of Object.keys(response.headers)) {
       if (header.startsWith('x-axios-cache')) {
@@ -205,6 +238,38 @@ export function defaultResponseInterceptor(axios: AxiosCacheInstance): ResponseI
       }
     }
 
+    const authorization = await bindAuthorization(
+      response.headers,
+      config,
+      axios.location,
+      // Only set at this point when a 304 validated the stored response
+      response.cached ? data : undefined
+    );
+
+    // The credentials cannot be hashed in this runtime, and storing them is not safe
+    if (authorization === undefined) {
+      if (__ACI_DEV__) {
+        axios.debug({
+          id: response.id,
+          msg: 'Response requires Authorization but crypto.subtle is not available: do not cache'
+        });
+      }
+
+      if (cache.data) {
+        await removeEntry(response.id, config);
+      } else {
+        replyDeferred(response.id, 'resolve');
+      }
+
+      return response;
+    }
+
+    // A 304 may have changed this. Uses a new object because the previous one can still be in
+    // use by the storage.
+    if (authorization || data.meta?.authorization) {
+      data.meta = { ...data.meta, authorization: authorization || undefined };
+    }
+
     // Either marks the response as stale (Vary *) or sets request Vary headers into metadata
     const vary = getVary(response.headers, cacheConfig);
 
@@ -218,7 +283,7 @@ export function defaultResponseInterceptor(axios: AxiosCacheInstance): ResponseI
           axios.debug({
             id: response.id,
             msg: 'Storing response with Vary metadata',
-            data: { vary, extracted: data.meta.vary }
+            data: { vary, extracted: redactAuthorization(data.meta.vary) }
           });
         }
 
@@ -368,7 +433,7 @@ export function defaultResponseInterceptor(axios: AxiosCacheInstance): ResponseI
       throw error;
     }
 
-    if (cacheConfig.staleIfError && canReuse(cache.data.headers, cache.data.meta?.vary, config)) {
+    if (cacheConfig.staleIfError && (await canReuseStored(cache.data, config))) {
       const cacheControl = String(response?.headers[Header.CacheControl]);
       const staleHeader = cacheControl && parse(cacheControl).staleIfError;
 

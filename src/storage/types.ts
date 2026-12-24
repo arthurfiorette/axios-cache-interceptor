@@ -20,6 +20,12 @@ export interface CachedResponseMeta {
   vary?: Record<string, string | undefined>;
 
   /**
+   * SHA-256 of the `Authorization` header of the request, when only requests with the same
+   * credentials can reuse the response.
+   */
+  authorization?: string;
+
+  /**
    * Revalidation metadata for conditional requests (304 Not Modified).
    * Enables stale cache revalidation via `ETag` or `Last-Modified` validators.
    *

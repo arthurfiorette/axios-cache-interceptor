@@ -501,12 +501,28 @@ await axios.get('/api/users', {
 A response with `Vary: *` is stored as stale right away, so every later request revalidates
 it with the server. It is never passed to `hydrate` or returned by `staleIfError`.
 
+On [servers](../config.md#location), a response to a request with an `Authorization` header is
+never returned to a request with different credentials, even without `Vary`. If the response is
+the same for everyone, send `Cache-Control: public`, `s-maxage` or `must-revalidate` to share
+it. Setting `cache.vary` to `false` or to a list disables this check for that request.
+
+The entry only stores a SHA-256 hash of the header. This needs the global `crypto.subtle`,
+available by default since Node.js 19. Without it, these responses are not cached. When the
+server sends `Vary: Authorization`, the header value itself is stored, as described above.
+
 ::: warning
 
-Register request interceptors that set a header listed in `Vary`, such as `Authorization`,
+Entries stored by version 1.13.4 or older do not have this protection. If you use a persistent
+storage on a server, clear it when upgrading.
+
+:::
+
+::: warning
+
+Register request interceptors that set `Authorization` or a header listed in `Vary`
 **after** `setupCache()`, so they
 [run before the cache is checked](../guide/interceptors.md#default-order). Otherwise the cache
-does not see the final value and may return a response meant for a different one.
+does not see the final value, so it may miss or return a response meant for a different one.
 
 :::
 
