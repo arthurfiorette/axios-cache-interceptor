@@ -452,45 +452,53 @@ describe('Vary Header Support', () => {
       config
     });
 
-    it('does not revalidate with credentials changed by a later interceptor', async () => {
-      const instance = Axios.create({ adapter: validatingAdapter });
-      let user = 'a';
-      instance.interceptors.request.use((config) => {
-        config.headers.set('authorization', user);
-        return config;
+    /** Same as validatingAdapter, but with an explicit Vary */
+    const varyingAdapter: AxiosAdapter = async (config) => {
+      const response = await validatingAdapter(config);
+      return { ...response, headers: { ...response.headers, [Header.Vary]: 'Authorization' } };
+    };
+
+    for (const adapter of [validatingAdapter, varyingAdapter]) {
+      it(`does not revalidate with credentials changed by a later interceptor (${adapter === varyingAdapter ? 'with' : 'without'} Vary)`, async () => {
+        const instance = Axios.create({ adapter });
+        let user = 'a';
+        instance.interceptors.request.use((config) => {
+          config.headers.set('authorization', user);
+          return config;
+        });
+        const axios = setupCache(instance);
+        axios.location = 'server';
+        const get = () => axios.get('url', { headers: { authorization: 'a' } });
+
+        await get();
+        assert.ok((await get()).cached);
+
+        user = 'b';
+        assert.equal((await get()).data, 'b');
       });
-      const axios = setupCache(instance);
-      axios.location = 'server';
-      const get = () => axios.get('url', { headers: { authorization: 'a' } });
 
-      await get();
-      assert.ok((await get()).cached);
+      it(`never returns the stored body for a 304 sent to other credentials (${adapter === varyingAdapter ? 'with' : 'without'} Vary)`, async () => {
+        const instance = Axios.create({ adapter });
+        let user = 'a';
+        instance.interceptors.request.use((config) => {
+          config.headers.set('authorization', user);
+          // Keeps the conditional headers
+          config.transformRequest = [];
+          return config;
+        });
+        const axios = setupCache(instance);
+        axios.location = 'server';
+        const get = () => axios.get('url', { headers: { authorization: 'a' } });
 
-      user = 'b';
-      assert.equal((await get()).data, 'b');
-    });
+        const { id } = await get();
+        user = 'b';
+        const response = await get();
 
-    it('never returns the stored body for a 304 sent to other credentials', async () => {
-      const instance = Axios.create({ adapter: validatingAdapter });
-      let user = 'a';
-      instance.interceptors.request.use((config) => {
-        config.headers.set('authorization', user);
-        // Keeps the conditional headers
-        config.transformRequest = [];
-        return config;
+        assert.equal(response.status, 304);
+        assert.equal(response.cached, false);
+        assert.equal((await axios.storage.get(id)).state, 'empty');
       });
-      const axios = setupCache(instance);
-      axios.location = 'server';
-      const get = () => axios.get('url', { headers: { authorization: 'a' } });
-
-      const { id } = await get();
-      user = 'b';
-      const response = await get();
-
-      assert.equal(response.status, 304);
-      assert.equal(response.cached, false);
-      assert.equal((await axios.storage.get(id)).state, 'empty');
-    });
+    }
 
     it('keeps custom ids separate for each credential', async () => {
       const axios = setupCache(

@@ -285,7 +285,7 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
       if ((cache.state === 'stale' || cache.state === 'must-revalidate') && !overrideCache) {
         updateStaleRequest(cache, { ...config, cache: config.cache });
 
-        if (cache.data.meta?.authorization) {
+        if (cache.data.meta?.authorization || cache.data.meta?.vary?.authorization) {
           guardRevalidation(config);
         }
 

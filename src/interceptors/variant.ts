@@ -40,6 +40,26 @@ export async function isSameVariant(
   return matchesAuthorization(stored, config);
 }
 
+/**
+ * Checks if a stored response belongs to the credentials that were sent. Ignores the other
+ * `Vary` headers because adapters may have changed them.
+ */
+export async function matchesStoredCredentials(
+  stored: CachedResponse,
+  config: InternalCacheRequestConfig
+): Promise<boolean> {
+  if (
+    config.cache &&
+    config.cache.vary !== false &&
+    stored.meta?.vary?.authorization &&
+    !matchesVary(['authorization'], stored.meta.vary, config.headers)
+  ) {
+    return false;
+  }
+
+  return matchesAuthorization(stored, config);
+}
+
 /** Checks if this request can use an entry, either directly or by revalidating it. */
 export async function canUseEntry(
   cache: Exclude<StorageValue, { data?: undefined }>,

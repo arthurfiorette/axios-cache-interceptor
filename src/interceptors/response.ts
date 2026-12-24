@@ -2,11 +2,7 @@ import type { AxiosResponseHeaders } from 'axios';
 import { parse } from 'cache-parser';
 import type { AxiosCacheInstance, CacheAxiosResponse, CacheRequestConfig } from '../cache/axios.ts';
 import type { CacheProperties } from '../cache/cache.ts';
-import {
-  bindAuthorization,
-  matchesAuthorization,
-  redactAuthorization
-} from '../header/authorization.ts';
+import { bindAuthorization, redactAuthorization } from '../header/authorization.ts';
 import { extractHeaders } from '../header/extract.ts';
 import { Header } from '../header/headers.ts';
 import { getVary } from '../header/vary.ts';
@@ -15,7 +11,7 @@ import { testCachePredicate } from '../util/cache-predicate.ts';
 import { updateCache } from '../util/update-cache.ts';
 import type { ResponseInterceptor } from './build.ts';
 import { createCacheResponse, isMethodIn } from './util.ts';
-import { canReuseStored } from './variant.ts';
+import { canReuseStored, matchesStoredCredentials } from './variant.ts';
 
 /**
  * @deprecated This function will be hidden in future versions. Please tell us why you need it at https://github.com/arthurfiorette/axios-cache-interceptor/issues/1158
@@ -44,12 +40,15 @@ export function defaultResponseInterceptor(axios: AxiosCacheInstance): ResponseI
 
   /** Removes an entry and wakes the requests waiting for it, so they make their own request. */
   const removeEntry = async (id: string, config: CacheRequestConfig) => {
-    // A new request may replace the deferred while an async storage removes the entry
     const deferred = axios.waiting.get(id);
-    axios.waiting.delete(id);
 
     await axios.storage.remove(id, config);
     deferred?.resolve();
+
+    // A new request may have replaced the deferred while an async storage removed the entry
+    if (axios.waiting.get(id) === deferred) {
+      axios.waiting.delete(id);
+    }
   };
 
   const onFulfilled: ResponseInterceptor['onFulfilled'] = async (response) => {
@@ -161,7 +160,7 @@ export function defaultResponseInterceptor(axios: AxiosCacheInstance): ResponseI
     if (
       response.status === 304 &&
       cache.data &&
-      !(await matchesAuthorization(cache.data, config))
+      !(await matchesStoredCredentials(cache.data, config))
     ) {
       if (__ACI_DEV__) {
         axios.debug({
