@@ -2,7 +2,11 @@ import type { AxiosResponseHeaders } from 'axios';
 import { parse } from 'cache-parser';
 import type { AxiosCacheInstance, CacheAxiosResponse, CacheRequestConfig } from '../cache/axios.ts';
 import type { CacheProperties } from '../cache/cache.ts';
-import { bindAuthorization, redactAuthorization } from '../header/authorization.ts';
+import {
+  bindAuthorization,
+  matchesAuthorization,
+  redactAuthorization
+} from '../header/authorization.ts';
 import { extractHeaders } from '../header/extract.ts';
 import { Header } from '../header/headers.ts';
 import { getVary } from '../header/vary.ts';
@@ -36,6 +40,16 @@ export function defaultResponseInterceptor(axios: AxiosCacheInstance): ResponseI
         });
       }
     }
+  };
+
+  /** Removes an entry and wakes the requests waiting for it, so they make their own request. */
+  const removeEntry = async (id: string, config: CacheRequestConfig) => {
+    // A new request may replace the deferred while an async storage removes the entry
+    const deferred = axios.waiting.get(id);
+    axios.waiting.delete(id);
+
+    await axios.storage.remove(id, config);
+    deferred?.resolve();
   };
 
   const onFulfilled: ResponseInterceptor['onFulfilled'] = async (response) => {
@@ -142,6 +156,24 @@ export function defaultResponseInterceptor(axios: AxiosCacheInstance): ResponseI
       return response;
     }
 
+    // Later interceptors can change the credentials and still send conditional headers. The
+    // stored body belongs to someone else, so the 304 is returned as is.
+    if (
+      response.status === 304 &&
+      cache.data &&
+      !(await matchesAuthorization(cache.data, config))
+    ) {
+      if (__ACI_DEV__) {
+        axios.debug({
+          id: response.id,
+          msg: 'Received a 304 for different credentials, ignoring the stored response'
+        });
+      }
+
+      await removeEntry(response.id, config);
+      return response;
+    }
+
     // Prevent remnant headers from the remote server from breaking the implementation
     for (const header of Object.keys(response.headers)) {
       if (header.startsWith('x-axios-cache')) {
@@ -225,10 +257,11 @@ export function defaultResponseInterceptor(axios: AxiosCacheInstance): ResponseI
       }
 
       if (cache.data) {
-        await axios.storage.remove(response.id, config);
+        await removeEntry(response.id, config);
+      } else {
+        replyDeferred(response.id, 'resolve');
       }
 
-      replyDeferred(response.id, 'resolve');
       return response;
     }
 

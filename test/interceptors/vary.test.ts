@@ -470,6 +470,52 @@ describe('Vary Header Support', () => {
       assert.equal((await get()).data, 'b');
     });
 
+    it('never returns the stored body for a 304 sent to other credentials', async () => {
+      const instance = Axios.create({ adapter: validatingAdapter });
+      let user = 'a';
+      instance.interceptors.request.use((config) => {
+        config.headers.set('authorization', user);
+        // Keeps the conditional headers
+        config.transformRequest = [];
+        return config;
+      });
+      const axios = setupCache(instance);
+      axios.location = 'server';
+      const get = () => axios.get('url', { headers: { authorization: 'a' } });
+
+      const { id } = await get();
+      user = 'b';
+      const response = await get();
+
+      assert.equal(response.status, 304);
+      assert.equal(response.cached, false);
+      assert.equal((await axios.storage.get(id)).state, 'empty');
+    });
+
+    it('keeps custom ids separate for each credential', async () => {
+      const axios = setupCache(
+        Axios.create({
+          adapter: async (config) => {
+            await setTimeout(5);
+            const data = `${config.headers.get('x-tenant')}-${config.headers.get('authorization')}`;
+            return { data, status: 200, statusText: '', headers: {}, config };
+          }
+        })
+      );
+      axios.location = 'server';
+      const get = async (tenant: string, authorization: string) => {
+        const headers = { 'x-tenant': tenant, authorization };
+        return (await axios.get('url', { id: tenant, headers })).data;
+      };
+
+      const expected = ['x-a', 'x-b', 'y-a', 'y-b'];
+      const getAll = () =>
+        Promise.all([get('x', 'a'), get('x', 'b'), get('y', 'a'), get('y', 'b')]);
+
+      assert.deepEqual(await getAll(), expected);
+      assert.deepEqual(await getAll(), expected);
+    });
+
     it('does not reuse responses when a later interceptor sets auth', async () => {
       const instance = Axios.create({
         adapter: async (config) => ({

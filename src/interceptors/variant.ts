@@ -68,7 +68,10 @@ export function canShareError(
   if (
     location === 'server' &&
     error?.config?.headers &&
-    getCredentials(error.config) !== getCredentials(config)
+    (getCredentials(error.config) !== getCredentials(config) ||
+      // Not sent when auth is present, but still exposed
+      getCredentials({ headers: error.config.headers }) !==
+        getCredentials({ headers: config.headers }))
   ) {
     return false;
   }

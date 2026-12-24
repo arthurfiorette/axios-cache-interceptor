@@ -25,6 +25,9 @@ import {
  * @deprecated This function will be hidden in future versions. Please tell us why you need it at https://github.com/arthurfiorette/axios-cache-interceptor/issues/1158
  */
 export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInterceptor {
+  /** The first id of each request, which may be a custom one. */
+  const baseIds = new WeakMap<InternalCacheRequestConfig, string>();
+
   /** Generates the key of this request's own variant of a stored response. */
   const generateVariantKey = async (stored: CachedResponse, config: InternalCacheRequestConfig) => {
     const vary = getVary(stored.headers, config.cache);
@@ -36,7 +39,8 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
         vary: {
           ...(Array.isArray(vary) && extractHeaders(config.headers, vary)),
           ...(stored.meta?.authorization && {
-            authorization: await hashAuthorization(config)
+            // Custom ids may separate requests that would otherwise have the same key
+            authorization: `${baseIds.get(config)}:${await hashAuthorization(config)}`
           })
         }
       }
@@ -50,6 +54,11 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
           ? extractHeaders(config.headers, config.cache.vary)
           : undefined
     });
+
+    // Running again after a concurrent request must keep the first one
+    if (!baseIds.has(config)) {
+      baseIds.set(config, config.id);
+    }
 
     if (config.cache === false) {
       if (__ACI_DEV__) {
