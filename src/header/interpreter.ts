@@ -1,5 +1,6 @@
 import { parse } from 'cache-parser';
 import { Header } from './headers.ts';
+import { getStaleTtl } from './stale.ts';
 import type { HeaderInterpreter } from './types.ts';
 
 /**
@@ -46,17 +47,7 @@ export const defaultHeaderInterpreter: HeaderInterpreter = (headers, location) =
       return {
         cache: (maxAge - ageSeconds) * 1000,
         // Already out of date, must be requested again
-        stale:
-          // I couldn't find any documentation about which should be used, as they
-          // are not meant to overlap each other. But, as we cannot request in the
-          // background, as the stale-while-revalidate says, and we just increase
-          // its staleTtl when it's present, max-stale is being preferred over
-          // stale-while-revalidate.
-          cc.maxStale !== undefined
-            ? cc.maxStale * 1000
-            : cc.staleWhileRevalidate !== undefined
-              ? cc.staleWhileRevalidate * 1000
-              : undefined
+        stale: getStaleTtl(cc, location)
       };
     }
   }

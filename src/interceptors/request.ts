@@ -6,6 +6,7 @@ import { canReuse, getVary, matchesVary } from '../header/vary.ts';
 import type { CachedResponse, LoadingStorageValue } from '../storage/types.ts';
 import { regexOrStringMatch } from '../util/cache-predicate.ts';
 import type { RequestInterceptor } from './build.ts';
+import { getCache, getPreviousState, isMustRevalidate } from './state.ts';
 import { createValidateStatus, isMethodIn, updateStaleRequest } from './util.ts';
 
 /**
@@ -129,7 +130,7 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
     }
 
     // Assumes that the storage handled stale responses
-    let cache = await axios.storage.get(config.id, config);
+    let cache = await getCache(axios, config.id, config);
     const overrideCache = config.cache.override;
 
     // Checks for vary mismatches in cached responses before proceeding
@@ -160,7 +161,7 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
           }
 
           config.id = newKey;
-          cache = await axios.storage.get(newKey, config);
+          cache = await getCache(axios, newKey, config);
         }
       }
     }
@@ -196,13 +197,18 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
       // first await statement, so the second (asynchronous call) request may have already
       // started executing.
       if (axios.waiting.has(config.id) && !overrideCache) {
-        cache = await axios.storage.get(config.id, config);
+        cache = await getCache(axios, config.id, config);
 
         // This check is required when a request's cache is removed manually, let's say by
         // an `axios.storage.remove(key)` call, while it has a concurrent loading request.
         // Because in this case, the cache will be empty and may still have a pending key
         // in the waiting map.
-        if (cache.state !== 'empty' && cache.state !== 'must-revalidate') {
+        if (
+          cache.state !== 'empty' &&
+          // An async storage may still be saving the loading state of the other request.
+          // Creating another deferred would leave the ones waiting for it pending forever.
+          (cache.state !== 'must-revalidate' || axios.waiting.has(config.id))
+        ) {
           if (__ACI_DEV__) {
             axios.debug({
               id: config.id,
@@ -226,14 +232,8 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
         config.id,
         {
           state: 'loading',
-          previous: overrideCache
-            ? // Simply determine if the request is stale or not
-              // based on whether it had previous data
-              cache.data
-              ? 'stale'
-              : 'empty'
-            : // TypeScript doesn't know that cache.state here can only be 'empty' or 'stale'
-              (cache.state as 'stale' | 'must-revalidate'),
+          // TypeScript doesn't know that it matches cache.data
+          previous: getPreviousState(cache) as 'stale' | 'must-revalidate',
 
           data: cache.data as any,
 
@@ -270,7 +270,7 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
       // Hydrates any UI temporarily, if cache is available
       if (
         cache.data &&
-        cache.state !== 'must-revalidate' &&
+        !isMustRevalidate(cache) &&
         canReuse(cache.data.headers, cache.data.meta?.vary, config)
       ) {
         await config.cache.hydrate?.(cache);
@@ -281,7 +281,8 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
 
     let cachedResponse: CachedResponse;
 
-    if (cache.state === 'loading') {
+    // must-revalidate only gets here when another request is already revalidating the entry
+    if (cache.state === 'loading' || cache.state === 'must-revalidate') {
       const deferred = axios.waiting.get(config.id);
 
       // The deferred may not exist when the process is using a persistent
@@ -289,7 +290,11 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
       // a pending loading state in the storage but no current promises to resolve
       if (!deferred) {
         // Hydrates any UI temporarily, if cache is available
-        if (cache.data && canReuse(cache.data.headers, cache.data.meta?.vary, config)) {
+        if (
+          cache.data &&
+          !isMustRevalidate(cache) &&
+          canReuse(cache.data.headers, cache.data.meta?.vary, config)
+        ) {
           await config.cache.hydrate?.(cache);
         }
 

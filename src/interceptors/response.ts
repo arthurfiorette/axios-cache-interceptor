@@ -36,6 +36,19 @@ export function defaultResponseInterceptor(axios: AxiosCacheInstance): ResponseI
     }
   };
 
+  /** Removes an entry and wakes the requests waiting for it, so they make their own request. */
+  const removeEntry = async (id: string, config: CacheRequestConfig) => {
+    const deferred = axios.waiting.get(id);
+
+    await axios.storage.remove(id, config);
+    deferred?.resolve();
+
+    // A new request may have replaced the deferred while an async storage removed the entry
+    if (axios.waiting.get(id) === deferred) {
+      axios.waiting.delete(id);
+    }
+  };
+
   const onFulfilled: ResponseInterceptor['onFulfilled'] = async (response) => {
     // When response.config is not present, the response is indeed an error.
     if (!response?.config) {
@@ -151,11 +164,25 @@ export function defaultResponseInterceptor(axios: AxiosCacheInstance): ResponseI
     let staleTtl: number | undefined;
 
     if (cacheConfig.interpretHeader) {
+      // A 304 without Cache-Control keeps the stored one. Age and Expires are not reused
+      // because they describe when the stored response was received.
+      if (response.status === 304 && cache.data?.headers[Header.CacheControl]) {
+        response.headers[Header.CacheControl] ??= cache.data.headers[Header.CacheControl];
+      }
+
       const expirationTime = axios.headerInterpreter(response.headers, axios.location);
 
       // Cache should not be used
       if (expirationTime === 'dont cache') {
-        replyDeferred(response.id, 'resolve');
+        if (cache.data) {
+          // A 304 has no body, so the caller still needs the stored one
+          createCacheResponse(response, cache.data);
+
+          // Otherwise waiting requests would receive the old data
+          await removeEntry(response.id, config);
+        } else {
+          replyDeferred(response.id, 'resolve');
+        }
 
         if (__ACI_DEV__) {
           axios.debug({
