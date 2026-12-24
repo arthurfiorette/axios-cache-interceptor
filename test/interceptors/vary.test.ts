@@ -266,6 +266,26 @@ describe('Vary Header Support', () => {
       assert.equal(b.value.data, 'b');
     });
 
+    it('when a concurrent request fails with another language', async () => {
+      const axios = setupCache(
+        Axios.create({
+          adapter: async (config) => {
+            await setTimeout(5);
+            const data = config.headers.get('accept-language');
+            const headers = { [Header.Vary]: 'Accept-Language' };
+            const response = { data, status: 500, statusText: '', headers, config };
+            throw new AxiosError('failed', undefined, config, undefined, response);
+          }
+        })
+      );
+      const get = (language: string) =>
+        axios
+          .get('url', { headers: { 'accept-language': language } })
+          .catch((error: AxiosError) => error.response?.data);
+
+      assert.deepEqual(await Promise.all([get('en'), get('fr')]), ['en', 'fr']);
+    });
+
     it('without using hydrate or staleIfError for Vary: *', async () => {
       const axios = setupCache(
         Axios.create({
@@ -355,12 +375,34 @@ describe('Vary Header Support', () => {
       );
       axios.location = 'server';
 
-      const get = (authorization: string) =>
-        axios
-          .get('url', { headers: { authorization } })
-          .catch((error: AxiosError) => error.config?.headers.get('authorization'));
+      for (const vary of [true, false]) {
+        const get = (authorization: string) =>
+          axios
+            .get('url', { headers: { authorization }, cache: { vary } })
+            .catch((error: AxiosError) => error.config?.headers.get('authorization'));
 
-      assert.deepEqual(await Promise.all([get('a'), get('b')]), ['a', 'b']);
+        assert.deepEqual(await Promise.all([get('a'), get('b')]), ['a', 'b']);
+      }
+    });
+
+    it('protects responses stored by requests with a custom list', async () => {
+      const axios = setupCache(
+        Axios.create({
+          adapter: async (config) => ({
+            data: config.headers.get('authorization'),
+            status: 200,
+            statusText: '',
+            headers: { [Header.Vary]: 'Accept-Language' },
+            config
+          })
+        })
+      );
+      axios.location = 'server';
+      const get = (authorization: string, vary: string[] | true) =>
+        axios.get('url', { id: 'same', headers: { authorization }, cache: { vary } });
+
+      await get('a', ['accept-language', 'authorization']);
+      assert.equal((await get('b', true)).data, 'b');
     });
 
     it('does not reuse a Vary: * body validated with other credentials', async () => {
@@ -426,6 +468,28 @@ describe('Vary Header Support', () => {
 
       user = 'b';
       assert.equal((await get()).data, 'b');
+    });
+
+    it('does not reuse responses when a later interceptor sets auth', async () => {
+      const instance = Axios.create({
+        adapter: async (config) => ({
+          data: config.auth?.username,
+          status: 200,
+          statusText: '',
+          headers: {},
+          config
+        })
+      });
+      instance.interceptors.request.use((config) => {
+        config.auth = { username: config.headers.get('x-user') as string, password: '' };
+        return config;
+      });
+      const axios = setupCache(instance);
+      axios.location = 'server';
+      const get = (user: string) => axios.get('url', { headers: { 'x-user': user } });
+
+      assert.equal((await get('a')).data, 'a');
+      assert.equal((await get('b')).data, 'b');
     });
 
     it('protects responses stored by requests that disabled the check', async () => {

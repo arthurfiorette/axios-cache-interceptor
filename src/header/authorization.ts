@@ -3,13 +3,31 @@ import type { CacheRequestConfig, InternalCacheRequestConfig } from '../cache/ax
 import type { CachedResponse } from '../storage/types.ts';
 import type { InstanceLocation } from '../util/types.ts';
 import { Header } from './headers.ts';
-import { getVary, matchesVary } from './vary.ts';
+import { getVary } from './vary.ts';
 
-type RequestHeaders = InternalCacheRequestConfig['headers'];
+type RequestCredentials = Pick<InternalCacheRequestConfig, 'headers' | 'auth'>;
 
 /** `vary: false` or a custom list replaces everything that would be detected. */
 function isEnabled(cache: CacheRequestConfig['cache']): boolean {
   return !!cache && cache.vary !== false && !Array.isArray(cache.vary);
+}
+
+/** Returns the credentials that axios sends for a request. */
+export function getCredentials({ headers, auth }: RequestCredentials): string | undefined {
+  // Adapters replace the header when auth is present
+  if (auth) {
+    return JSON.stringify([auth.username, auth.password]);
+  }
+
+  // Custom adapters may have copied the headers to a plain object
+  for (const [name, value] of Object.entries(headers)) {
+    // Axios does not send null or false headers
+    if (value && name.toLowerCase() === 'authorization') {
+      return String(value).trim();
+    }
+  }
+
+  return undefined;
 }
 
 /**
@@ -22,7 +40,7 @@ function isEnabled(cache: CacheRequestConfig['cache']): boolean {
  */
 export async function bindAuthorization(
   responseHeaders: CachedResponse['headers'],
-  config: { headers: RequestHeaders; cache?: CacheRequestConfig['cache'] },
+  config: RequestCredentials & Pick<CacheRequestConfig, 'cache'>,
   location: InstanceLocation,
   validated?: CachedResponse
 ): Promise<string | null | undefined> {
@@ -37,38 +55,42 @@ export async function bindAuthorization(
     return validated.meta.authorization;
   }
 
-  // Axios does not send null or false headers
-  if (location !== 'server' || !config.headers.get('authorization')) {
+  if (location !== 'server' || !getCredentials(config)) {
     return null;
   }
 
+  const enabled = isEnabled(config.cache);
   const vary = getVary(responseHeaders, config.cache);
 
-  // Already checked with the other Vary headers
-  if (Array.isArray(vary) && vary.includes('authorization')) {
+  // Already checked with the other Vary headers, which do not include auth
+  if (enabled && !config.auth && Array.isArray(vary) && vary.includes('authorization')) {
     return null;
   }
 
-  const hash = await hashAuthorization(config.headers);
+  const hash = await hashAuthorization(config);
+
+  if (hash || enabled) {
+    return hash;
+  }
 
   // Requests that disabled the check share the key with the ones that did not, so the entry
   // must be bound anyway. This value never matches a hash.
-  return hash || (isEnabled(config.cache) ? undefined : 'unavailable');
+  return 'unavailable';
 }
 
 /**
- * Returns the SHA-256 of the `Authorization` header, so credentials are never stored. Returns
- * `undefined` without the header or when the runtime has no global Web Crypto (Node.js < 19).
+ * Returns the SHA-256 of the credentials, so they are never stored. Returns `undefined` without
+ * credentials or when the runtime has no global Web Crypto (Node.js < 19).
  */
-export async function hashAuthorization(headers: RequestHeaders): Promise<string | undefined> {
-  const value = headers.get('authorization');
+export async function hashAuthorization(config: RequestCredentials): Promise<string | undefined> {
+  const credentials = getCredentials(config);
   const subtle = globalThis.crypto?.subtle;
 
-  if (!value || !subtle) {
+  if (!credentials || !subtle) {
     return undefined;
   }
 
-  const hash = await subtle.digest('SHA-256', new TextEncoder().encode(String(value).trim()));
+  const hash = await subtle.digest('SHA-256', new TextEncoder().encode(credentials));
 
   return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
@@ -81,25 +103,7 @@ export async function matchesAuthorization(
   return (
     !stored.meta?.authorization ||
     !isEnabled(config.cache) ||
-    stored.meta.authorization === (await hashAuthorization(config.headers))
-  );
-}
-
-/**
- * Checks if an error can be given to a request that was waiting for another one. The error
- * holds the config of the failed request, which exposes its credentials.
- */
-export function canShareError(
-  errorHeaders: RequestHeaders | undefined,
-  config: InternalCacheRequestConfig,
-  location: InstanceLocation
-): boolean {
-  return (
-    location !== 'server' ||
-    !isEnabled(config.cache) ||
-    !errorHeaders ||
-    // Also works when a custom adapter copied the headers to a plain object
-    matchesVary(['authorization'], errorHeaders, config.headers)
+    stored.meta.authorization === (await hashAuthorization(config))
   );
 }
 
@@ -107,13 +111,17 @@ export function canShareError(
 export function redactAuthorization(
   headers: Record<string, unknown> | undefined
 ): Record<string, unknown> | undefined {
-  return (
-    headers &&
-    Object.fromEntries(
-      Object.entries(headers).map(([name, value]) => [
-        name,
-        value && name.toLowerCase() === 'authorization' ? '[redacted]' : value
-      ])
-    )
-  );
+  if (!headers) {
+    return undefined;
+  }
+
+  const redacted = { ...headers };
+
+  for (const name of Object.keys(redacted)) {
+    if (redacted[name] && name.toLowerCase() === 'authorization') {
+      redacted[name] = '[redacted]';
+    }
+  }
+
+  return redacted;
 }

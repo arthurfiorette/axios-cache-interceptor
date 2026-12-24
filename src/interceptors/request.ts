@@ -4,19 +4,22 @@ import type {
   CacheAxiosResponse,
   InternalCacheRequestConfig
 } from '../cache/axios.ts';
-import {
-  canShareError,
-  hashAuthorization,
-  matchesAuthorization,
-  redactAuthorization
-} from '../header/authorization.ts';
+import { hashAuthorization, redactAuthorization } from '../header/authorization.ts';
 import { extractHeaders } from '../header/extract.ts';
 import { Header } from '../header/headers.ts';
-import { canReuse, getVary, matchesVary } from '../header/vary.ts';
+import { getVary } from '../header/vary.ts';
 import type { CachedResponse, LoadingStorageValue } from '../storage/types.ts';
 import { regexOrStringMatch } from '../util/cache-predicate.ts';
 import type { RequestInterceptor } from './build.ts';
 import { createValidateStatus, isMethodIn, updateStaleRequest } from './util.ts';
+import {
+  canReuseStored,
+  canShareError,
+  canUseEntry,
+  describeVary,
+  guardRevalidation,
+  isSameVariant
+} from './variant.ts';
 
 /**
  * @deprecated This function will be hidden in future versions. Please tell us why you need it at https://github.com/arthurfiorette/axios-cache-interceptor/issues/1158
@@ -33,7 +36,7 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
         vary: {
           ...(Array.isArray(vary) && extractHeaders(config.headers, vary)),
           ...(stored.meta?.authorization && {
-            authorization: await hashAuthorization(config.headers)
+            authorization: await hashAuthorization(config)
           })
         }
       }
@@ -167,10 +170,7 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
       const vary = getVary(cache.data.headers, config.cache);
 
       // Compares current request headers with cached vary headers (meta.vary)
-      if (
-        (Array.isArray(vary) && !matchesVary(vary, cache.data.meta?.vary, config.headers)) ||
-        !(await matchesAuthorization(cache.data, config))
-      ) {
+      if (!(await isSameVariant(cache.data, config))) {
         const newKey = await generateVariantKey(cache.data, config);
 
         // If ends up being a new key, change the cache to the new one
@@ -181,9 +181,7 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
               msg: 'Vary mismatch, switching to vary-aware key',
               data: {
                 cachedHeaders: redactAuthorization(cache.data.meta?.vary),
-                currentHeaders: Array.isArray(vary)
-                  ? redactAuthorization(extractHeaders(config.headers, vary))
-                  : undefined,
+                currentHeaders: describeVary(vary, config.headers),
                 vary,
                 newKey
               }
@@ -201,11 +199,7 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
       cache.data &&
       // Checked after the concurrent request completes
       cache.state !== 'loading' &&
-      // Vary: * is kept because the server can still validate it with a 304
-      (((cache.state === 'cached' || getVary(cache.data.headers, config.cache) !== '*') &&
-        !canReuse(cache.data.headers, cache.data.meta?.vary, config)) ||
-        // A 304 does not prove that the stored body belongs to these credentials
-        !(await matchesAuthorization(cache.data, config)))
+      !(await canUseEntry(cache, config))
     ) {
       if (__ACI_DEV__) {
         axios.debug({
@@ -283,21 +277,7 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
         updateStaleRequest(cache, { ...config, cache: config.cache });
 
         if (cache.data.meta?.authorization) {
-          const authorization = config.headers.get('authorization');
-
-          // Interceptors that run after this one can still change the credentials, and a 304
-          // would return a body that belongs to the previous ones. Axios only calls
-          // transformRequest after all interceptors.
-          config.transformRequest = [config.transformRequest || []]
-            .flat()
-            .concat((data, headers) => {
-              if (headers.get('authorization') !== authorization) {
-                headers.delete(Header.IfNoneMatch);
-                headers.delete(Header.IfModifiedSince);
-              }
-
-              return data;
-            });
+          guardRevalidation(config);
         }
 
         if (__ACI_DEV__) {
@@ -322,8 +302,7 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
       if (
         cache.data &&
         cache.state !== 'must-revalidate' &&
-        canReuse(cache.data.headers, cache.data.meta?.vary, config) &&
-        (await matchesAuthorization(cache.data, config))
+        (await canReuseStored(cache.data, config))
       ) {
         await config.cache.hydrate?.(cache);
       }
@@ -341,11 +320,7 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
       // a pending loading state in the storage but no current promises to resolve
       if (!deferred) {
         // Hydrates any UI temporarily, if cache is available
-        if (
-          cache.data &&
-          canReuse(cache.data.headers, cache.data.meta?.vary, config) &&
-          (await matchesAuthorization(cache.data, config))
-        ) {
+        if (cache.data && (await canReuseStored(cache.data, config))) {
           await config.cache.hydrate?.(cache);
         }
 
@@ -384,13 +359,11 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
         // After waiting, check if this request's vary headers match the cached variant
         // If mismatch, don't use the cache - make own request to prevent cache poisoning
         const vary = getVary(state.data.headers, config.cache);
-        const cachedVary = state.data.meta?.vary;
 
         // Vary: * cannot be compared, so every waiting caller must make its own request.
         if (
           vary === '*' ||
-          (((Array.isArray(vary) && !matchesVary(vary, cachedVary, config.headers)) ||
-            !(await matchesAuthorization(state.data, config))) &&
+          (!(await isSameVariant(state.data, config)) &&
             // Running again with the same key would find this same entry
             config.id !== (await generateVariantKey(state.data, config)))
         ) {
@@ -399,10 +372,8 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
               id: config.id,
               msg: 'Vary mismatch after concurrent request, making own request',
               data: {
-                cachedVary: redactAuthorization(cachedVary),
-                currentVary: Array.isArray(vary)
-                  ? redactAuthorization(extractHeaders(config.headers, vary))
-                  : vary
+                cachedVary: redactAuthorization(state.data.meta?.vary),
+                currentVary: describeVary(vary, config.headers)
               }
             });
           }
@@ -413,21 +384,7 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
 
         cachedResponse = state.data;
       } catch (err: any) {
-        // An error response is also specific to the headers of the request that received it
-        const errorHeaders = err?.response?.headers;
-        const errorVary = errorHeaders && getVary(errorHeaders, config.cache);
-
-        if (
-          !canShareError(err?.config?.headers, config, axios.location) ||
-          (errorVary !== undefined &&
-            !canReuse(
-              errorHeaders,
-              Array.isArray(errorVary) && err.config?.headers
-                ? extractHeaders(err.config.headers, errorVary)
-                : undefined,
-              config
-            ))
-        ) {
+        if (!canShareError(err, config, axios.location)) {
           if (__ACI_DEV__) {
             axios.debug({
               id: config.id,
@@ -457,10 +414,7 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
 
     // Another request may have replaced the entry since the first check. The response of this
     // one is returned without being cached, as the storage is not in a loading state for it.
-    if (
-      !canReuse(cachedResponse.headers, cachedResponse.meta?.vary, config) ||
-      !(await matchesAuthorization(cachedResponse, config))
-    ) {
+    if (!(await canReuseStored(cachedResponse, config))) {
       if (__ACI_DEV__) {
         axios.debug({
           id: config.id,

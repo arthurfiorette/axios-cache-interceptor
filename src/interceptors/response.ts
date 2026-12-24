@@ -2,19 +2,16 @@ import type { AxiosResponseHeaders } from 'axios';
 import { parse } from 'cache-parser';
 import type { AxiosCacheInstance, CacheAxiosResponse, CacheRequestConfig } from '../cache/axios.ts';
 import type { CacheProperties } from '../cache/cache.ts';
-import {
-  bindAuthorization,
-  matchesAuthorization,
-  redactAuthorization
-} from '../header/authorization.ts';
+import { bindAuthorization, redactAuthorization } from '../header/authorization.ts';
 import { extractHeaders } from '../header/extract.ts';
 import { Header } from '../header/headers.ts';
-import { canReuse, getVary } from '../header/vary.ts';
+import { getVary } from '../header/vary.ts';
 import type { CachedStorageValue } from '../storage/types.ts';
 import { testCachePredicate } from '../util/cache-predicate.ts';
 import { updateCache } from '../util/update-cache.ts';
 import type { ResponseInterceptor } from './build.ts';
 import { createCacheResponse, isMethodIn } from './util.ts';
+import { canReuseStored } from './variant.ts';
 
 /**
  * @deprecated This function will be hidden in future versions. Please tell us why you need it at https://github.com/arthurfiorette/axios-cache-interceptor/issues/1158
@@ -212,7 +209,7 @@ export function defaultResponseInterceptor(axios: AxiosCacheInstance): ResponseI
 
     const authorization = await bindAuthorization(
       response.headers,
-      { headers: config.headers, cache: cacheConfig },
+      config,
       axios.location,
       // Only set at this point when a 304 validated the stored response
       response.cached ? data : undefined
@@ -404,11 +401,7 @@ export function defaultResponseInterceptor(axios: AxiosCacheInstance): ResponseI
       throw error;
     }
 
-    if (
-      cacheConfig.staleIfError &&
-      canReuse(cache.data.headers, cache.data.meta?.vary, config) &&
-      (await matchesAuthorization(cache.data, config))
-    ) {
+    if (cacheConfig.staleIfError && (await canReuseStored(cache.data, config))) {
       const cacheControl = String(response?.headers[Header.CacheControl]);
       const staleHeader = cacheControl && parse(cacheControl).staleIfError;
 
