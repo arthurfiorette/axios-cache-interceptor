@@ -38,12 +38,15 @@ export function defaultResponseInterceptor(axios: AxiosCacheInstance): ResponseI
 
   /** Removes an entry and wakes the requests waiting for it, so they make their own request. */
   const removeEntry = async (id: string, config: CacheRequestConfig) => {
-    // A new request may replace the deferred while an async storage removes the entry
     const deferred = axios.waiting.get(id);
-    axios.waiting.delete(id);
 
     await axios.storage.remove(id, config);
     deferred?.resolve();
+
+    // A new request may have replaced the deferred while an async storage removed the entry
+    if (axios.waiting.get(id) === deferred) {
+      axios.waiting.delete(id);
+    }
   };
 
   const onFulfilled: ResponseInterceptor['onFulfilled'] = async (response) => {
