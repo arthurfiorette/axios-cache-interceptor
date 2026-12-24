@@ -8,6 +8,122 @@ import type { KeyGenerator } from './types.ts';
 const SLASHES_REGEX = /^\/|\/$/g;
 
 /**
+ * `hash()` cannot see inside `Blob`, `ArrayBuffer`, `DataView` or stream bodies, so
+ * requests with different binary data would all share one cache key and could be
+ * answered with each other's cached response. Buffers are keyed by their bytes;
+ * blobs and streams cannot be read synchronously, so they are keyed by identity:
+ * reusing the same instance still hits the cache, a different one never collides.
+ */
+const identityIds = new WeakMap<object, number>();
+let nextIdentityId = 1;
+
+function identityId(value: object): number {
+  let id = identityIds.get(value);
+
+  if (id === undefined) {
+    id = nextIdentityId++;
+    identityIds.set(value, id);
+  }
+
+  return id;
+}
+
+function isBinaryData(value: unknown): boolean {
+  return (
+    (typeof Blob !== 'undefined' && value instanceof Blob) ||
+    value instanceof ArrayBuffer ||
+    (typeof SharedArrayBuffer !== 'undefined' && value instanceof SharedArrayBuffer) ||
+    value instanceof DataView ||
+    (typeof ReadableStream !== 'undefined' && value instanceof ReadableStream)
+  );
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+/** Whether `data` contains binary values `hash()` would not tell apart. */
+function hasBinaryData(value: unknown, seen: WeakSet<object>): boolean {
+  if (isBinaryData(value)) {
+    return true;
+  }
+
+  if (typeof FormData !== 'undefined' && value instanceof FormData) {
+    return Array.from(value.values()).some((entry) => isBinaryData(entry));
+  }
+
+  if (Array.isArray(value) || isPlainObject(value)) {
+    if (seen.has(value)) {
+      return false;
+    }
+    seen.add(value);
+    return Object.values(value).some((entry) => hasBinaryData(entry, seen));
+  }
+
+  return false;
+}
+
+/** Replaces binary values with markers `hash()` can tell apart. */
+function normalizeBinaryData(value: unknown, seen: WeakMap<object, unknown>): unknown {
+  if (typeof Blob !== 'undefined' && value instanceof Blob) {
+    return {
+      'axios-cache-blob': identityId(value),
+      size: value.size,
+      type: value.type,
+      ...(typeof File !== 'undefined' &&
+        value instanceof File && { name: value.name, lastModified: value.lastModified })
+    };
+  }
+
+  if (value instanceof ArrayBuffer || value instanceof DataView) {
+    const bytes =
+      value instanceof DataView
+        ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+        : new Uint8Array(value);
+    return { 'axios-cache-bytes': Array.from(bytes) };
+  }
+
+  if (typeof SharedArrayBuffer !== 'undefined' && value instanceof SharedArrayBuffer) {
+    return { 'axios-cache-bytes': Array.from(new Uint8Array(value)) };
+  }
+
+  if (typeof ReadableStream !== 'undefined' && value instanceof ReadableStream) {
+    return { 'axios-cache-stream': identityId(value) };
+  }
+
+  if (typeof FormData !== 'undefined' && value instanceof FormData) {
+    return {
+      'axios-cache-form-data': Array.from(value.entries()).map(([name, entry]) => [
+        name,
+        normalizeBinaryData(entry, seen)
+      ])
+    };
+  }
+
+  if (Array.isArray(value) || isPlainObject(value)) {
+    let normalized = seen.get(value);
+
+    if (!normalized) {
+      normalized = Array.isArray(value) ? [] : {};
+      seen.set(value, normalized);
+
+      for (const [name, entry] of Object.entries(value)) {
+        (normalized as Record<string, unknown>)[name] = normalizeBinaryData(entry, seen);
+      }
+    }
+
+    return normalized;
+  }
+
+  return value;
+}
+
+/**
  * Builds a generator that receives a {@link CacheRequestConfig} and optional metadata,
  * and returns a value hashed by {@link hash}.
  *
@@ -77,7 +193,8 @@ export const defaultKeyGenerator = buildKeyGenerator(
       url: baseURL + (baseURL && url ? '/' : '') + url,
       params,
       method,
-      data,
+      // Only normalize when needed, so keys of already persisted entries stay valid.
+      data: hasBinaryData(data, new WeakSet()) ? normalizeBinaryData(data, new WeakMap()) : data,
       // Adapters turn auth into a header after the interceptors, so Vary checks never see it.
       // Only added when present to keep the keys of already persisted entries.
       ...(auth && { auth }),

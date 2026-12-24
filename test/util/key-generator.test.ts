@@ -234,6 +234,32 @@ describe('KeyGeneration', () => {
     assert.doesNotThrow(() => defaultKeyGenerator(recursive));
   });
 
+  it('Binary data does not share a key', () => {
+    const key = (data: unknown) => defaultKeyGenerator({ url: '/upload', method: 'post', data });
+
+    // hash() cannot see inside these, so they used to collide into one key.
+    assert.notEqual(key(new Blob(['x'])), key(new Blob(['y'])));
+    assert.notEqual(key(new File(['x'], 'a.txt')), key(new File(['y'], 'a.txt')));
+    assert.notEqual(key(new Uint8Array([1]).buffer), key(new Uint8Array([2]).buffer));
+    assert.notEqual(
+      key(new DataView(new Uint8Array([1]).buffer)),
+      key(new DataView(new Uint8Array([2]).buffer))
+    );
+    assert.notEqual(key({ file: new Blob(['x']) }), key({ file: new Blob(['y']) }));
+
+    const formData = (content: string) => {
+      const data = new FormData();
+      data.append('file', new File([content], 'a.txt'));
+      return data;
+    };
+    assert.notEqual(key(formData('x')), key(formData('y')));
+
+    // The same blob instance and equal buffers still produce the same key.
+    const blob = new Blob(['x']);
+    assert.equal(key(blob), key(blob));
+    assert.equal(key(new Uint8Array([1, 2]).buffer), key(new Uint8Array([1, 2]).buffer));
+  });
+
   it('works with URLSearchParams', () => {
     const keyGenerator = defaultKeyGenerator;
 
