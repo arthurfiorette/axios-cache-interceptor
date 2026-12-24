@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import Axios, { AxiosError, type AxiosResponse } from 'axios';
 import { setupCache } from '../../src/cache/create.ts';
 import { Header } from '../../src/header/headers.ts';
+import type { StorageValue } from '../../src/storage/types.ts';
 import type { InstanceLocation } from '../../src/util/types.ts';
 import { mockDateNow } from '../utils.ts';
 
@@ -78,6 +79,44 @@ describe('Revalidation of expired entries', () => {
       assert.equal(hydrated, usesStale);
     });
   }
+
+  it('never hydrates an entry that is being revalidated', async () => {
+    const axios = replyWith(
+      'server',
+      [200, { [Header.CacheControl]: 'max-age=1, must-revalidate', [Header.ETag]: '"1"' }, 'old'],
+      [200, {}, 'new'],
+      [200, {}, 'new']
+    );
+    const hydrated: unknown[] = [];
+    const cache = { hydrate: (entry: StorageValue) => void hydrated.push(entry.data?.data) };
+
+    const { id } = await axios.get('url');
+    mockDateNow(1000);
+
+    await Promise.all([
+      axios.get('url', { cache }),
+      axios.get('url', { cache: { ...cache, override: true } })
+    ]);
+    assert.deepEqual(hydrated, []);
+
+    // A persistent storage may keep the loading state of a process that stopped
+    await axios.storage.set(id, {
+      state: 'loading',
+      previous: 'must-revalidate',
+      createdAt: Date.now(),
+      data: { data: 'old', headers: {}, status: 200, statusText: '' }
+    });
+    axios.defaults.adapter = async (config) => ({
+      data: 'new',
+      status: 200,
+      statusText: '',
+      headers: {},
+      config
+    });
+
+    assert.equal((await axios.get('url', { cache })).data, 'new');
+    assert.deepEqual(hydrated, []);
+  });
 
   it('override still falls back to an entry that has not expired', async () => {
     const axios = replyWith(

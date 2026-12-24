@@ -274,6 +274,8 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
       if (
         cache.data &&
         cache.state !== 'must-revalidate' &&
+        // An override can find the entry while another request is revalidating it
+        (cache.state !== 'loading' || cache.previous !== 'must-revalidate') &&
         canReuse(cache.data.headers, cache.data.meta?.vary, config)
       ) {
         await config.cache.hydrate?.(cache);
@@ -292,7 +294,11 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
       // a pending loading state in the storage but no current promises to resolve
       if (!deferred) {
         // Hydrates any UI temporarily, if cache is available
-        if (cache.data && canReuse(cache.data.headers, cache.data.meta?.vary, config)) {
+        if (
+          cache.data &&
+          cache.previous !== 'must-revalidate' &&
+          canReuse(cache.data.headers, cache.data.meta?.vary, config)
+        ) {
           await config.cache.hydrate?.(cache);
         }
 
