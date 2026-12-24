@@ -380,7 +380,7 @@ await axios.get('/api/data', { cache: { etag: false } });
 
 When the server responds with `Vary: Authorization`, the cache stores the request's `Authorization` value with the entry. A request with a different value gets its own cache entry, so different users never share cached responses. `Vary: *` responses are stored as stale and revalidated on every request.
 
-On the server, responses to requests with an `Authorization` header are handled this way even without `Vary`, unless they have `Cache-Control: public`, `s-maxage` or `must-revalidate`.
+On the server, responses to requests with an `Authorization` header are separated by credentials even without `Vary`, unless they have `Cache-Control: public`, `s-maxage` or `must-revalidate`. Only a SHA-256 hash is stored. Without the global `crypto.subtle` (Node.js < 19), these responses are not cached.
 
 ```ts
 // Good: vary is true by default

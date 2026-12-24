@@ -344,23 +344,79 @@ describe('Vary Header Support', () => {
       });
     }
 
-    it('does not share errors of concurrent requests', async () => {
+    it('does not share errors, which expose the credentials', async () => {
       const axios = setupCache(
         Axios.create({
-          adapter: echoAdapter(
-            () => '',
-            (user) => (user === 'a' ? 403 : 200)
-          )
+          adapter: async (config) => {
+            await setTimeout(5);
+            throw new AxiosError('network error', 'ECONNRESET', config);
+          }
         })
       );
       axios.location = 'server';
 
-      const get = (authorization: string) => axios.get('url', { headers: { authorization } });
-      const [a, b] = await Promise.allSettled([get('a'), get('b')]);
+      const get = (authorization: string) =>
+        axios
+          .get('url', { headers: { authorization } })
+          .catch((error: AxiosError) => error.config?.headers.get('authorization'));
 
-      assert.equal(a.status, 'rejected');
-      assert.ok(b.status === 'fulfilled');
-      assert.equal(b.value.data, 'b');
+      assert.deepEqual(await Promise.all([get('a'), get('b')]), ['a', 'b']);
+    });
+
+    it('does not reuse a Vary: * body validated with other credentials', async () => {
+      const axios = setupCache(
+        Axios.create({
+          adapter: async (config) => ({
+            data: config.headers.get('authorization'),
+            status: config.headers.has(Header.IfModifiedSince) ? 304 : 200,
+            statusText: '',
+            headers: { [Header.Vary]: '*' },
+            config
+          })
+        }),
+        { etag: false, modifiedSince: true }
+      );
+      axios.location = 'server';
+
+      const get = (authorization: string) => axios.get('url', { headers: { authorization } });
+
+      assert.equal((await get('a')).data, 'a');
+      assert.equal((await get('b')).data, 'b');
+    });
+
+    it('never stores or logs the credentials', async () => {
+      const logs: unknown[] = [];
+      const storage = buildMemoryStorage();
+      const axios = mockAxios({ storage, debug: (log) => logs.push(log) });
+      axios.location = 'server';
+
+      await axios.get('url', { headers: { authorization: 'secret-a' } });
+      await axios.get('url', { headers: { authorization: 'secret-b' } });
+
+      assert.equal(storage.data.size, 2);
+      assert.doesNotMatch(JSON.stringify([...storage.data]), /secret/);
+      assert.doesNotMatch(JSON.stringify(logs), /secret/);
+    });
+
+    it('does not cache when the credentials cannot be hashed', async (t) => {
+      const headers = { [Header.CacheControl]: 'public, max-age=0', [Header.ETag]: '"1"' };
+      const axios = mockAxios({}, headers);
+      axios.location = 'server';
+      const get = () => axios.get('url', { headers: { authorization: 'a' } });
+
+      // Shared at first, but the 304 below removes public
+      const { id } = await get();
+      headers[Header.CacheControl] = 'max-age=60';
+
+      const crypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto')!;
+      Object.defineProperty(globalThis, 'crypto', { value: undefined, configurable: true });
+      t.after(() => Object.defineProperty(globalThis, 'crypto', crypto));
+
+      assert.equal((await get()).data, true);
+      assert.equal((await axios.storage.get(id)).state, 'empty');
+
+      assert.equal((await get()).cached, false);
+      assert.equal((await get()).cached, false);
     });
   });
 

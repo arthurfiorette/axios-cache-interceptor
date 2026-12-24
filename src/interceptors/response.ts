@@ -2,9 +2,15 @@ import type { AxiosResponseHeaders } from 'axios';
 import { parse } from 'cache-parser';
 import type { AxiosCacheInstance, CacheAxiosResponse, CacheRequestConfig } from '../cache/axios.ts';
 import type { CacheProperties } from '../cache/cache.ts';
+import {
+  hashAuthorization,
+  matchesAuthorization,
+  redactAuthorization,
+  requiresAuthorization
+} from '../header/authorization.ts';
 import { extractHeaders } from '../header/extract.ts';
 import { Header } from '../header/headers.ts';
-import { canReuse, getBoundAuthorization, getVary } from '../header/vary.ts';
+import { canReuse, getVary } from '../header/vary.ts';
 import type { CachedStorageValue } from '../storage/types.ts';
 import { testCachePredicate } from '../util/cache-predicate.ts';
 import { updateCache } from '../util/update-cache.ts';
@@ -205,12 +211,39 @@ export function defaultResponseInterceptor(axios: AxiosCacheInstance): ResponseI
       }
     }
 
-    // Either marks the response as stale (Vary *) or sets request Vary headers into metadata
-    const vary = getVary(
+    const authorization = requiresAuthorization(
       response.headers,
-      cacheConfig,
-      getBoundAuthorization(response.headers, config.headers, axios.location)
-    );
+      { headers: config.headers, cache: cacheConfig },
+      axios.location
+    )
+      ? await hashAuthorization(config.headers)
+      : null;
+
+    // The credentials cannot be hashed in this runtime, and storing them is not safe
+    if (authorization === undefined) {
+      if (__ACI_DEV__) {
+        axios.debug({
+          id: response.id,
+          msg: 'Response requires Authorization but crypto.subtle is not available: do not cache'
+        });
+      }
+
+      if (cache.data) {
+        await axios.storage.remove(response.id, config);
+      }
+
+      replyDeferred(response.id, 'resolve');
+      return response;
+    }
+
+    // A 304 may have changed this. Uses a new object because the previous one can still be in
+    // use by the storage.
+    if (authorization || data.meta?.authorization) {
+      data.meta = { ...data.meta, authorization: authorization || undefined };
+    }
+
+    // Either marks the response as stale (Vary *) or sets request Vary headers into metadata
+    const vary = getVary(response.headers, cacheConfig);
 
     if (vary) {
       // For valid values, store the subset of request headers in the cache response
@@ -222,7 +255,7 @@ export function defaultResponseInterceptor(axios: AxiosCacheInstance): ResponseI
           axios.debug({
             id: response.id,
             msg: 'Storing response with Vary metadata',
-            data: { vary, extracted: data.meta.vary }
+            data: { vary, extracted: redactAuthorization(data.meta.vary) }
           });
         }
 
@@ -372,7 +405,11 @@ export function defaultResponseInterceptor(axios: AxiosCacheInstance): ResponseI
       throw error;
     }
 
-    if (cacheConfig.staleIfError && canReuse(cache.data.headers, cache.data.meta?.vary, config)) {
+    if (
+      cacheConfig.staleIfError &&
+      canReuse(cache.data.headers, cache.data.meta?.vary, config) &&
+      (await matchesAuthorization(cache.data, config))
+    ) {
       const cacheControl = String(response?.headers[Header.CacheControl]);
       const staleHeader = cacheControl && parse(cacheControl).staleIfError;
 
