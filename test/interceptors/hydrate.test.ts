@@ -123,6 +123,29 @@ describe('Hydrate handling', () => {
     assert.equal(res2.stale, undefined);
   });
 
+  it('Hydrates from a loading entry left by a stopped process', async () => {
+    const axios = mockAxios();
+    const id = 'some-unique-id';
+    const data = { data: 'old', headers: {}, status: 200, statusText: '' };
+
+    for (const override of [false, true]) {
+      // There is no pending request for this entry
+      await axios.storage.set(id, {
+        state: 'loading',
+        previous: 'stale',
+        createdAt: Date.now(),
+        data
+      });
+
+      const m = mock.fn();
+      const response = await axios.get('url', { id, cache: { hydrate: m, override } });
+
+      assert.equal(m.mock.callCount(), 1);
+      assert.equal(m.mock.calls[0]?.arguments[0].data.data, 'old');
+      assert.equal(response.data, true);
+    }
+  });
+
   it('Hydrates when force stale', async () => {
     const axios = mockAxios({}, { [Header.CacheControl]: 'max-age=100' });
     const id = 'some-unique-id';
