@@ -411,6 +411,9 @@ When a request that revalidates a stale cache entry fails, the library returns t
 instead of the error. This covers network errors, rejected status codes and similar failures. The
 returned response has `cached: true` and `stale: true`.
 
+Expired entries with `Cache-Control: must-revalidate` are never returned. On
+[servers](../config.md#location), neither are those with `proxy-revalidate` or `s-maxage`.
+
 - `true`: returns the stale data. If the error response has a
   `Cache-Control: stale-if-error=N` header, only within `N` seconds after the entry was
   cached.
@@ -530,7 +533,8 @@ mobile apps.
 
 If the request is answered from a valid cache, no network request is made and `hydrate`
 **IS NOT CALLED**, as the axios promise resolves right away. It is also not called for
-entries that must be revalidated (`Cache-Control: must-revalidate`).
+entries that must be revalidated (`Cache-Control: must-revalidate`, or `proxy-revalidate` and
+`s-maxage` on [servers](../config.md#location)).
 
 :::
 

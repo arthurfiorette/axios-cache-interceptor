@@ -151,10 +151,24 @@ export function defaultResponseInterceptor(axios: AxiosCacheInstance): ResponseI
     let staleTtl: number | undefined;
 
     if (cacheConfig.interpretHeader) {
+      // A 304 without Cache-Control keeps the stored one. Age and Expires are not reused
+      // because they describe when the stored response was received.
+      if (response.status === 304 && cache.data?.headers[Header.CacheControl]) {
+        response.headers[Header.CacheControl] ??= cache.data.headers[Header.CacheControl];
+      }
+
       const expirationTime = axios.headerInterpreter(response.headers, axios.location);
 
       // Cache should not be used
       if (expirationTime === 'dont cache') {
+        if (cache.data) {
+          // A 304 has no body, so the caller still needs the stored one
+          createCacheResponse(response, cache.data);
+
+          // Otherwise waiting requests would receive the old data
+          await axios.storage.remove(response.id, config);
+        }
+
         replyDeferred(response.id, 'resolve');
 
         if (__ACI_DEV__) {

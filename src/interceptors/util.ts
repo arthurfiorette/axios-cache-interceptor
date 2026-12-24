@@ -119,10 +119,13 @@ export function createCacheResponse<R, D>(
     response.status = previousCache.status;
     response.statusText = previousCache.statusText;
 
+    // Content-Length must keep describing the stored body (RFC 9111 Section 3.2)
+    const { 'content-length': _, ...newHeaders } = response.headers;
+
     // Update possible new headers
     response.headers = {
       ...previousCache.headers,
-      ...response.headers
+      ...newHeaders
     };
 
     // Store the merged headers too, so headers sent with the 304

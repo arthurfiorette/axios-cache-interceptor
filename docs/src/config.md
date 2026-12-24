@@ -37,9 +37,13 @@ same [`storage`](#storage).
 - Type: `InstanceLocation` (`'client' | 'server'`)
 - Default: `typeof window === 'undefined' ? 'server' : 'client'`
 
-A hint to the library about where the axios instance is running. The default header
-interpreter uses it for `Cache-Control: private`. When the location is `'server'`, those
-responses are not cached.
+A hint to the library about where the axios instance is running. When the location is
+`'server'`, the instance follows the `Cache-Control` rules of a shared cache:
+
+- `private` responses are not cached.
+- `s-maxage` replaces `max-age`.
+- Expired responses with `s-maxage` or `proxy-revalidate` are never passed to `hydrate` or
+  returned by `staleIfError`.
 
 `setupCache` always detects this value and ignores any `location` passed in its options. To
 change it, assign the property after setup:
@@ -117,7 +121,8 @@ The function that reads the response headers and determines the time to live (`t
 cache entry. It receives the response headers and the instance's [`location`](#location).
 
 The default interpreter handles `Cache-Control` (`no-cache`, `no-store`, `private`,
-`immutable`, `max-age`, `max-stale` and `stale-while-revalidate`), `Age` and `Expires`.
+`immutable`, `max-age`, `s-maxage`, `proxy-revalidate`, `max-stale` and
+`stale-while-revalidate`), `Age` and `Expires`.
 
 ::: warning
 

@@ -398,6 +398,9 @@ When `interpretHeader: true` (default), server headers override the configured `
 | `Cache-Control: no-store`                       | Not cached                                                                                  |
 | `Cache-Control: no-cache`                       | Not cached                                                                                  |
 | `Cache-Control: private`                        | Not cached on the server (Node.js)                                                          |
+| `Cache-Control: s-maxage=60`                    | On the server, replaces `max-age` and implies `proxy-revalidate`                            |
+| `Cache-Control: must-revalidate`                | Once expired, never passed to `hydrate` or returned by `staleIfError`                       |
+| `Cache-Control: proxy-revalidate`               | Same as `must-revalidate`, only on the server                                               |
 | `Cache-Control: immutable`                      | TTL = 1 year                                                                                |
 | `Expires: <date>`                               | TTL = remaining time until that date (not cached if already past)                           |
 | `stale-while-revalidate=N` / `max-stale=N`      | With `max-age`, the expired entry stays stale for N s and is revalidated on the next request |

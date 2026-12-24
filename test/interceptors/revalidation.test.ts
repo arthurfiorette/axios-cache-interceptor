@@ -1,0 +1,141 @@
+import assert from 'node:assert';
+import { describe, it } from 'node:test';
+import Axios, { AxiosError, type AxiosResponse } from 'axios';
+import { setupCache } from '../../src/cache/create.ts';
+import { Header } from '../../src/header/headers.ts';
+import type { InstanceLocation } from '../../src/util/types.ts';
+import { mockDateNow } from '../utils.ts';
+
+type Reply = [status: number, headers?: Record<string, string>, data?: unknown];
+
+/** Answers each network request with the next reply */
+function replyWith(location: InstanceLocation, ...replies: Reply[]) {
+  const axios = setupCache(Axios.create());
+  axios.location = location;
+
+  axios.defaults.adapter = async (config) => {
+    const [status, headers = {}, data] = replies.shift()!;
+    const response: AxiosResponse = { status, statusText: '', headers, data, config };
+
+    if (!config.validateStatus!(status)) {
+      throw new AxiosError('request failed', 'ERR_BAD_RESPONSE', config, {}, response);
+    }
+
+    return response;
+  };
+
+  return axios;
+}
+
+describe('Revalidation of expired entries', () => {
+  for (const { cacheControl, location, override, read, usesStale } of [
+    { cacheControl: 'max-age=1, proxy-revalidate', location: 'server', usesStale: false },
+    { cacheControl: 'max-age=1, proxy-revalidate', location: 'client', usesStale: true },
+    { cacheControl: 's-maxage=1', location: 'server', usesStale: false },
+    { cacheControl: 'max-age=1', location: 'server', usesStale: true },
+    { cacheControl: 'max-age=1, Must-Revalidate', location: 'client', usesStale: false },
+    {
+      cacheControl: 'max-age=1, must-revalidate',
+      location: 'client',
+      override: true,
+      usesStale: false
+    },
+    // Reading the storage already changes the entry to stale
+    { cacheControl: 'max-age=1, must-revalidate', location: 'client', read: true, usesStale: false }
+  ] as const) {
+    const title = `${cacheControl} on ${location}${override ? ' with override' : ''}${read ? ' after a storage read' : ''}`;
+
+    it(`${usesStale ? 'uses' : 'never uses'} stale data: ${title}`, async () => {
+      const axios = replyWith(
+        location,
+        [200, { [Header.CacheControl]: cacheControl, [Header.ETag]: '"1"' }, 'old'],
+        [500]
+      );
+
+      const { id } = await axios.get('url', { cache: { ttl: 1000 } });
+      mockDateNow(1000 * 60 * 10);
+
+      if (read) {
+        await axios.storage.get(id);
+      }
+
+      let hydrated = false;
+      const request = axios.get('url', {
+        cache: {
+          override,
+          hydrate: () => {
+            hydrated = true;
+          }
+        }
+      });
+
+      if (usesStale) {
+        assert.equal((await request).data, 'old');
+      } else {
+        await assert.rejects(request, { message: 'request failed' });
+      }
+
+      assert.equal(hydrated, usesStale);
+    });
+  }
+
+  it('override still falls back to an entry that has not expired', async () => {
+    const axios = replyWith(
+      'server',
+      [200, { [Header.CacheControl]: 's-maxage=60' }, 'old'],
+      [500]
+    );
+
+    await axios.get('url');
+    const response = await axios.get('url', { cache: { override: true } });
+
+    assert.equal(response.data, 'old');
+  });
+
+  it('a 304 that forbids caching returns the stored body and drops the entry', async () => {
+    const axios = replyWith(
+      'server',
+      [200, { [Header.CacheControl]: 'max-age=1', [Header.ETag]: '"1"' }, 'old'],
+      [304, { [Header.CacheControl]: 'private' }],
+      [200, {}, 'new']
+    );
+
+    await axios.get('url');
+    mockDateNow(1000);
+
+    // The second one waits for the first and must not receive the dropped entry
+    const [revalidated, waiting] = await Promise.all([axios.get('url'), axios.get('url')]);
+
+    assert.equal(revalidated.status, 200);
+    assert.equal(revalidated.data, 'old');
+    assert.equal(waiting.data, 'new');
+  });
+
+  it('a 304 keeps the stored Cache-Control lifetime and Content-Length', async () => {
+    const axios = replyWith(
+      'server',
+      [
+        200,
+        {
+          [Header.CacheControl]: 'max-age=60',
+          [Header.ETag]: '"1"',
+          [Header.Age]: '59',
+          'content-length': '3'
+        },
+        'old'
+      ],
+      [304, { 'content-length': '0' }]
+    );
+
+    await axios.get('url');
+    mockDateNow(1000);
+
+    const { id } = await axios.get('url');
+    const cache = await axios.storage.get(id);
+
+    assert.equal(cache.state, 'cached');
+    // The stored Age belongs to the first response
+    assert.equal(cache.ttl, 60 * 1000);
+    assert.equal(cache.data?.headers['content-length'], '3');
+  });
+});

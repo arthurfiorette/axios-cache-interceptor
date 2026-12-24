@@ -1,9 +1,14 @@
 import { deferred } from 'fast-defer';
-import type { AxiosCacheInstance, CacheAxiosResponse } from '../cache/axios.ts';
+import type {
+  AxiosCacheInstance,
+  CacheAxiosResponse,
+  InternalCacheRequestConfig
+} from '../cache/axios.ts';
 import { extractHeaders } from '../header/extract.ts';
 import { Header } from '../header/headers.ts';
+import { forbidsStale } from '../header/stale.ts';
 import { canReuse, getVary, matchesVary } from '../header/vary.ts';
-import type { CachedResponse, LoadingStorageValue } from '../storage/types.ts';
+import type { CachedResponse, LoadingStorageValue, StorageValue } from '../storage/types.ts';
 import { regexOrStringMatch } from '../util/cache-predicate.ts';
 import type { RequestInterceptor } from './build.ts';
 import { createValidateStatus, isMethodIn, updateStaleRequest } from './util.ts';
@@ -12,6 +17,24 @@ import { createValidateStatus, isMethodIn, updateStaleRequest } from './util.ts'
  * @deprecated This function will be hidden in future versions. Please tell us why you need it at https://github.com/arthurfiorette/axios-cache-interceptor/issues/1158
  */
 export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInterceptor {
+  /**
+   * Reads an entry, marking expired ones that cannot be used stale as `must-revalidate`. The
+   * storage cannot do it alone because it does not know the instance location.
+   */
+  const getCache = async (
+    id: string,
+    config: InternalCacheRequestConfig
+  ): Promise<StorageValue> => {
+    const cache = await axios.storage.get(id, config);
+
+    return cache.state === 'stale' &&
+      config.cache &&
+      config.cache.interpretHeader &&
+      forbidsStale(cache.data.headers, axios.location)
+      ? { ...cache, state: 'must-revalidate' }
+      : cache;
+  };
+
   const onFulfilled: RequestInterceptor['onFulfilled'] = async (config) => {
     config.id = axios.generateKey(config, {
       vary:
@@ -129,7 +152,7 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
     }
 
     // Assumes that the storage handled stale responses
-    let cache = await axios.storage.get(config.id, config);
+    let cache = await getCache(config.id, config);
     const overrideCache = config.cache.override;
 
     // Checks for vary mismatches in cached responses before proceeding
@@ -160,7 +183,7 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
           }
 
           config.id = newKey;
-          cache = await axios.storage.get(newKey, config);
+          cache = await getCache(newKey, config);
         }
       }
     }
@@ -196,7 +219,7 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
       // first await statement, so the second (asynchronous call) request may have already
       // started executing.
       if (axios.waiting.has(config.id) && !overrideCache) {
-        cache = await axios.storage.get(config.id, config);
+        cache = await getCache(config.id, config);
 
         // This check is required when a request's cache is removed manually, let's say by
         // an `axios.storage.remove(key)` call, while it has a concurrent loading request.
@@ -229,9 +252,12 @@ export function defaultRequestInterceptor(axios: AxiosCacheInstance): RequestInt
           previous: overrideCache
             ? // Simply determine if the request is stale or not
               // based on whether it had previous data
-              cache.data
-              ? 'stale'
-              : 'empty'
+              !cache.data
+              ? 'empty'
+              : cache.state === 'must-revalidate' ||
+                  (cache.state === 'loading' && cache.previous === 'must-revalidate')
+                ? 'must-revalidate'
+                : 'stale'
             : // TypeScript doesn't know that cache.state here can only be 'empty' or 'stale'
               (cache.state as 'stale' | 'must-revalidate'),
 
