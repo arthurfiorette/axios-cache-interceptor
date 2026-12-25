@@ -73,7 +73,7 @@
   },
   "devDependencies": {
     "@arthurfiorette/biomejs-config": "3.0.1",
-    "@biomejs/biome": "2.6.10",
+    "@biomejs/biome": "2.6.11",
     "@types/jsdom": "30.0.0",
     "@types/node": "26.6.12",
     "auto-changelog": "2.7.0",
