@@ -28,7 +28,9 @@ export const defaultHeaderInterpreter: HeaderInterpreter = (headers, location) =
     // here, just as it is for `private` above; clients ignore s-maxage.
     const maxAge = location === 'server' && cc.sMaxAge !== undefined ? cc.sMaxAge : cc.maxAge;
 
-    if (cc.immutable && !(location === 'server' && cc.sMaxAge !== undefined)) {
+    // `immutable` only says the body will not change while the response is fresh
+    // (RFC 8246); an explicit max-age/s-maxage still bounds that freshness.
+    if (cc.immutable && maxAge === undefined) {
       // 1 year is sufficient, as Infinity may cause problems with certain storages.
       // It might not be the best way, but a year is better than none. Facebook shows
       // that a browser session stays at the most 1 month.
