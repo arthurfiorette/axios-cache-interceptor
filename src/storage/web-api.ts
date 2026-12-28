@@ -45,7 +45,16 @@ export function buildWebStorage(
 
     find: (key) => {
       const json = storage.getItem(prefix + key);
-      return json ? (JSON.parse(json) as StorageValue) : undefined;
+      if (!json) {
+        return undefined;
+      }
+      const value = parseStorageValue(json);
+      if (!value) {
+        // A corrupted or foreign entry under our prefix must not fail
+        // every request for this key; drop it and treat it as a miss.
+        storage.removeItem(prefix + key);
+      }
+      return value;
     },
 
     remove: (key) => {
@@ -64,9 +73,19 @@ export function buildWebStorage(
         throw result.error;
       }
 
-      const allValues: [string, StorageValue][] = Object.entries(storage as Record<string, string>)
-        .filter(([key]) => key.startsWith(prefix))
-        .map(([key, value]) => [key, JSON.parse(value) as StorageValue]);
+      const allValues: [string, StorageValue][] = [];
+      for (const [key, json] of Object.entries(storage as Record<string, string>)) {
+        if (!key.startsWith(prefix)) {
+          continue;
+        }
+        const value = parseStorageValue(json);
+        if (value) {
+          allValues.push([key, value]);
+        } else {
+          // Corrupted entries are dead weight during quota recovery.
+          storage.removeItem(key);
+        }
+      }
 
       // Remove all expired values
       for (const [key, value] of allValues) {
@@ -127,4 +146,53 @@ function isDomQuotaExceededError(error: unknown): boolean {
     error.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
     error.name === 'QUOTA_EXCEEDED_ERR'
   );
+}
+
+const STORAGE_STATES = new Set(['empty', 'loading', 'cached', 'stale', 'must-revalidate']);
+
+/**
+ * Parses a persisted storage value, returning `undefined` for anything
+ * that is not a well-formed {@link StorageValue} (invalid JSON, a value
+ * written by something else sharing the prefix, or a truncated entry).
+ */
+function parseStorageValue(json: string): StorageValue | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(json);
+  } catch {
+    return undefined;
+  }
+
+  if (!value || typeof value !== 'object') {
+    return undefined;
+  }
+
+  const { state, data, previous } = value as {
+    state?: unknown;
+    data?: unknown;
+    previous?: unknown;
+  };
+
+  if (typeof state !== 'string' || !STORAGE_STATES.has(state)) {
+    return undefined;
+  }
+
+  // States that carry a cached response need its headers to be usable.
+  const needsData =
+    state === 'cached' ||
+    state === 'stale' ||
+    state === 'must-revalidate' ||
+    (state === 'loading' && previous !== 'empty');
+
+  if (needsData) {
+    if (!data || typeof data !== 'object') {
+      return undefined;
+    }
+    const { headers } = data as { headers?: unknown };
+    if (!headers || typeof headers !== 'object') {
+      return undefined;
+    }
+  }
+
+  return value as StorageValue;
 }

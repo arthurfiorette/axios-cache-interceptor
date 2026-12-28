@@ -34,4 +34,21 @@ describe('Web Storages', () => {
     assert.equal(storage.getItem('test-key'), '1');
     assert.notEqual(await axios.storage.get('test-key'), '1');
   });
+
+  it('Should treat corrupted entries as a cache miss and remove them', async () => {
+    const storage = buildWebStorage(localStorage);
+
+    for (const corrupted of [
+      'not-json{',
+      '1',
+      '{"state":"bogus"}',
+      '{"state":"cached"}',
+      '{"state":"stale","data":{}}'
+    ]) {
+      localStorage.setItem('axios-cache-key', corrupted);
+
+      assert.equal((await storage.get('key')).state, 'empty');
+      assert.equal(localStorage.getItem('axios-cache-key'), null);
+    }
+  });
 });
