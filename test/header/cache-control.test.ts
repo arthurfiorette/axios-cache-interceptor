@@ -97,6 +97,33 @@ describe('Cache-Control HTTP Header', () => {
     });
   });
 
+  it('max-age bounds immutable freshness', () => {
+    const headers = {
+      [Header.CacheControl]: 'max-age=60, immutable'
+    };
+
+    assert.deepEqual(defaultHeaderInterpreter(headers, 'client'), {
+      cache: 60 * 1000,
+      stale: undefined
+    });
+    assert.deepEqual(defaultHeaderInterpreter(headers, 'server'), {
+      cache: 60 * 1000,
+      stale: undefined
+    });
+
+    // Age and stale-while-revalidate apply as they do without immutable
+    assert.deepEqual(
+      defaultHeaderInterpreter(
+        {
+          [Header.CacheControl]: 'max-age=60, immutable, stale-while-revalidate=5',
+          [Header.Age]: '10'
+        },
+        'client'
+      ),
+      { cache: 50 * 1000, stale: 5 * 1000 }
+    );
+  });
+
   it('s-maxage alone sets the server freshness lifetime', () => {
     assert.deepEqual(defaultHeaderInterpreter({ [Header.CacheControl]: 's-maxage=0' }, 'server'), {
       cache: 0,
