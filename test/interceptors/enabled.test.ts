@@ -1,5 +1,6 @@
 import assert from 'node:assert';
 import { describe, it } from 'node:test';
+import { AxiosError } from 'axios';
 import type { CacheProperties } from '../../src/index.ts';
 import { mockAxios } from '../mocks/axios.ts';
 
@@ -188,5 +189,46 @@ describe('Cache Enabled Flag', () => {
       cache: { enabled: true }
     });
     assert.ok(resp4.cached);
+  });
+
+  it('Failed request with enabled: false keeps the stored entry', async () => {
+    const axios = mockAxios();
+
+    const response1 = await axios.get('http://test.com');
+    assert.equal(response1.cached, false);
+    assert.equal(response1.stale, undefined);
+
+    await assert.rejects(
+      axios.get('http://test.com', {
+        cache: { enabled: false },
+        adapter: (config) => Promise.reject(new AxiosError('fail', 'ERR_NETWORK', config))
+      }),
+      AxiosError
+    );
+
+    const cache = await axios.storage.get(response1.id);
+    assert.equal(cache.state, 'cached');
+
+    const response2 = await axios.get('http://test.com');
+    assert.ok(response2.cached);
+    assert.equal(response2.stale, false);
+  });
+
+  it('Failed request with enabled: false does not reject waiting requests', async () => {
+    const axios = mockAxios();
+
+    const req1 = axios.get('http://test.com');
+    const req2 = axios.get('http://test.com');
+    const req3 = axios.get('http://test.com', {
+      cache: { enabled: false },
+      adapter: (config) => Promise.reject(new AxiosError('fail', 'ERR_NETWORK', config))
+    });
+
+    const [resp1, resp2] = await Promise.all([req1, req2, assert.rejects(req3, AxiosError)]);
+
+    assert.equal(resp1.cached, false);
+    assert.equal(resp1.stale, undefined);
+    assert.equal(resp2.cached, true);
+    assert.equal(resp2.stale, false);
   });
 });

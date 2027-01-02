@@ -329,10 +329,11 @@ export function defaultResponseInterceptor(axios: AxiosCacheInstance): ResponseI
     const response = error.response as CacheAxiosResponse | undefined;
 
     // config.cache should always exist, at least from global config merge.
-    if (!cacheConfig || !id) {
+    // A request with the cache disabled must not touch the entry or the waiting requests.
+    if (!cacheConfig || !id || cacheConfig.enabled === false) {
       if (__ACI_DEV__) {
         axios.debug({
-          msg: 'Request failed without cache config',
+          msg: 'Request failed without cache config or with the cache disabled',
           data: { error }
         });
       }
