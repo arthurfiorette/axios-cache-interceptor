@@ -231,4 +231,34 @@ describe('Cache Enabled Flag', () => {
     assert.equal(resp2.cached, true);
     assert.equal(resp2.stale, false);
   });
+
+  it('Successful request with enabled: false is not stored for a loading request', async () => {
+    const axios = mockAxios();
+
+    const req1 = axios.get('http://test.com');
+    const req2 = axios.get('http://test.com');
+    const resp3 = await axios.get('http://test.com', {
+      cache: { enabled: false },
+      adapter: async (config) => ({
+        data: 'disabled',
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        config
+      })
+    });
+
+    assert.equal(resp3.data, 'disabled');
+    assert.equal(resp3.cached, false);
+
+    const [resp1, resp2] = await Promise.all([req1, req2]);
+
+    assert.equal(resp1.data, true);
+    assert.equal(resp1.cached, false);
+    assert.equal(resp2.data, true);
+    assert.ok(resp2.cached);
+
+    const cache = await axios.storage.get(resp1.id);
+    assert.equal(cache.data?.data, true);
+  });
 });

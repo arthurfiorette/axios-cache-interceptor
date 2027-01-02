@@ -102,6 +102,18 @@ export function defaultResponseInterceptor(axios: AxiosCacheInstance): ResponseI
       await updateCache(axios.storage, response, cacheConfig.update);
     }
 
+    // Without this, the response could be stored for another request that is still loading.
+    if (cacheConfig.enabled === false) {
+      if (__ACI_DEV__) {
+        axios.debug({
+          id: response.id,
+          msg: 'Response received with the cache disabled'
+        });
+      }
+
+      return response;
+    }
+
     if (!isMethodIn(config.method, cacheConfig.methods)) {
       if (__ACI_DEV__) {
         axios.debug({
